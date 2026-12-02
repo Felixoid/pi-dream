@@ -1,0 +1,32 @@
+{
+  "name": "@felixoid/pi-dream",
+  "version": "0.1.0",
+  "description": "Pi extension: dream over local sessions, review lessons, and load them on every host through a synced folder.",
+  "author": "Mikhail f. Shiryaev",
+  "license": "MIT",
+  "type": "module",
+  "keywords": ["pi-package", "pi", "memory", "agent"],
+  "files": ["index.ts", "src", "README.md"],
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "scripts": {
+    "test": "node --test 'test/**/*.test.ts'",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.5.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}
