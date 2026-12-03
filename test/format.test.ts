@@ -177,3 +177,12 @@ test("invalid merge candidates are rejected with the field named", () => {
 		assert.match(result.error, field, text);
 	}
 });
+
+test("long frontmatter lines are written on one line", () => {
+	const paraphrase = "the user explained at some length that exploring an idea together is a discussion and not a request to build it";
+	const result = parseCandidate(`---\naction: new\nevidence:\n  - "mc-fel 2026-12-02 s1 e1: ${paraphrase}"\nrationale: r\n---\n---\nkind: situational\nwhen: ${paraphrase}\n---\nBody.\n`);
+	assert.ok(result.ok, result.ok ? "" : result.error);
+	const text = serializeCandidate(result.candidate);
+	assert.ok(text.includes(`  - "mc-fel 2026-12-02 s1 e1: ${paraphrase}"`) || text.includes(`  - mc-fel 2026-12-02 s1 e1: ${paraphrase}\n`), text);
+	assert.ok(text.includes(`when: ${paraphrase}\n`), text);
+});

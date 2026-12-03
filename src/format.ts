@@ -131,7 +131,7 @@ export function serializeNote(note: Note): string {
 	if (note.seen.length > 0) data.seen = note.seen;
 	if (note.updated) data.updated = note.updated;
 	Object.assign(data, note.extra);
-	return `---\n${stringifyYaml(data).trimEnd()}\n---\n${note.body}`;
+	return `---\n${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n---\n${note.body}`;
 }
 
 /** Note paths are relative to the memory root and must stay inside `notes/`. */
@@ -227,7 +227,7 @@ export function serializeCandidate(candidate: Candidate): string {
 	if (candidate.created) data.created = candidate.created;
 	data.evidence = candidate.evidence.map(formatEvidence);
 	data.rationale = candidate.rationale;
-	const head = `---\n${stringifyYaml(data).trimEnd()}\n---\n`;
+	const head = `---\n${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n---\n`;
 	return candidate.note ? head + serializeNote(candidate.note) : head;
 }
 
