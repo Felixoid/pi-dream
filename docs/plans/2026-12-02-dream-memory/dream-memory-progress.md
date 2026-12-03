@@ -2,20 +2,20 @@
 
 Design: docs/plans/2026-12-02-dream-memory/dream-memory-design.md
 
-Branch: master
+Branch: dream-memory
 
-Setup: pending
+Setup: done
 
 Started: 2026-12-02T18:00:00Z
 
-Last updated: 2026-12-02T18:00:00Z
+Last updated: 2026-12-02T19:26:46.584Z
 
-Feature phase: e2e-written
+Feature phase: implementing (0/7)
 
 ## Requirements
 | # | Done | Requirement | Per-req ceremony | Commit |
 |---|------|-------------|-----------------|--------|
-| 1 | ⬜ | Config and memory layout | — | — |
+| 1 | 🔄 | Config and memory layout | — | — |
 | 2 | ⬜ | Note and candidate format | — | — |
 | 3 | ⬜ | Load memory at session start | — | — |
 | 4 | ⬜ | Track dreamed sessions | — | — |
@@ -26,7 +26,7 @@ Feature phase: e2e-written
 ## Execution summary
 | R# | Requirement | How it was built | Deviated? | Evidence |
 |----|-------------|------------------|-----------|----------|
-| 1 | Config and memory layout | | | |
+| 1 | Config and memory layout | loadConfig takes pi's own agent dir (getAgentDir from the pi package) and resolves a dream dir (PI_DREAM_DIR, default `<agent dir>/dreams`) that holds config.json, state and runs, and a memory root (PI_DREAM_MEMORY, default `<dream dir>/memory`); ensureLayout creates the folder tree; session start warns once when a custom memory root's parent is missing. | Paths moved to `<agent dir>/dreams` with env overrides (see deviation record); added maxSessionsPerDream (default 20), approved at setup. | test/config.test.ts: 10 tests green, including one warning and no prompt section for a missing parent |
 | 2 | Note and candidate format | | | |
 | 3 | Load memory at session start | | | |
 | 4 | Track dreamed sessions | | | |
@@ -37,6 +37,8 @@ Feature phase: e2e-written
 ## Deviation records
 
 <!-- One short paragraph per design-decision reversal -->
+
+**R1 paths.** The design put config at `~/.pi/agent/pi-dream.json`, state and runs under `~/.pi/agent/pi-dream/`, and the memory root at `~/Nextcloud/pi-memory`. The user asked for a neutral default built around one dream dir inside pi's agent dir: `PI_DREAM_DIR` (default `<agent dir>/dreams`, where the agent dir comes from pi's exported `getAgentDir()`, so it follows `PI_CODING_AGENT_DIR`) holds `config.json`, `state.json` and `runs/`; `PI_DREAM_MEMORY` (default `<dream dir>/memory`) is the synced memory root, pointed at Nextcloud by env or a symlink. Sessions follow `PI_CODING_AGENT_SESSION_DIR`, then a `sessionsDir` config key, then `<agent dir>/sessions`, because pi does not export its effective sessions dir. The config file no longer sets the memory root; env does. Rejected: Nextcloud as the default, which ties a neutral package to one sync tool; reimplementing pi's path rules, which can drift from the running pi. Consequence for R5: runs and the default memory root are siblings, so the "run folder not under the memory root" check must resolve symlinks.
 
 ## Code digest
 
