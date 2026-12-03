@@ -118,7 +118,7 @@ test("invalid candidates are rejected with the field named", () => {
 	const note = "---\nkind: core\nstatus: active\n---\nBody.\n";
 	const cases: Array<[string, RegExp]> = [
 		[head(`action: revise\n${ev}`) + note, /target/],
-		[head(`action: merge\n${ev}`), /action/],
+		[head(`action: combine\n${ev}`), /action/],
 		[head(`action: support\ntarget: ../outside.md\n${ev}`), /target/],
 		[head(`action: support\ntarget: notes/core/x.md\nrationale: r`), /evidence/],
 		[head(`action: support\ntarget: notes/core/x.md\nevidence:\n  - "no ids here"\nrationale: r`), /evidence/],
@@ -138,4 +138,42 @@ test("SSH and HTTPS remotes normalize to the same project key", () => {
 	assert.equal(normalizeRemote("https://github.com/ClickHouse/ClickHouse"), "github.com/clickhouse/clickhouse");
 	assert.equal(normalizeRemote("ssh://git@github.com:22/ClickHouse/ClickHouse.git/"), "github.com/clickhouse/clickhouse");
 	assert.equal(normalizeRemote("https://user:pw@gitlab.example.com/a/b.git\n"), "gitlab.example.com/a/b");
+});
+
+const MERGED_NOTE = "---\nkind: core\nstatus: active\n---\nOne lesson in place of two.\n";
+
+test("a merge candidate lists its sources and carries the merged note; the target defaults to the first source", () => {
+	const text = `---\naction: merge\nsources:\n  - notes/core/a.md\n  - path: notes/core/b.md\n    sha256: ${"b".repeat(64)}\nevidence:\n  - "${EVIDENCE}"\nrationale: Two notes say the same thing.\n---\n${MERGED_NOTE}`;
+	const result = parseCandidate(text);
+	assert.ok(result.ok, !result.ok ? result.error : "");
+	const { candidate } = result;
+	assert.deepEqual(candidate.sources, [{ path: "notes/core/a.md" }, { path: "notes/core/b.md", sha256: "b".repeat(64) }]);
+	assert.equal(candidate.target, "notes/core/a.md");
+	assert.equal(candidate.note?.body.trim(), "One lesson in place of two.");
+	const again = parseCandidate(serializeCandidate(candidate));
+	assert.ok(again.ok);
+	assert.deepEqual(again.candidate, candidate);
+});
+
+test("a merge may write the merged note to a new path", () => {
+	const text = `---\naction: merge\ntarget: notes/core/combined.md\nsources: [notes/core/a.md, notes/core/b.md]\nevidence:\n  - "${EVIDENCE}"\nrationale: r\n---\n${MERGED_NOTE}`;
+	const result = parseCandidate(text);
+	assert.ok(result.ok, !result.ok ? result.error : "");
+	assert.equal(result.candidate.target, "notes/core/combined.md");
+});
+
+test("invalid merge candidates are rejected with the field named", () => {
+	const tail = `evidence:\n  - "${EVIDENCE}"\nrationale: r\n---\n`;
+	const cases: Array<[string, RegExp]> = [
+		[`---\naction: merge\nsources: [notes/core/a.md]\n${tail}${MERGED_NOTE}`, /sources: .*at least two/],
+		[`---\naction: merge\n${tail}${MERGED_NOTE}`, /sources/],
+		[`---\naction: merge\nsources: [notes/core/a.md, ../b.md]\n${tail}${MERGED_NOTE}`, /sources: \.\.\/b\.md/],
+		[`---\naction: merge\nsources: [notes/core/a.md, notes/core/a.md]\n${tail}${MERGED_NOTE}`, /twice/],
+		[`---\naction: merge\nsources: [notes/core/a.md, notes/core/b.md]\n${tail}`, /note/],
+	];
+	for (const [text, field] of cases) {
+		const result = parseCandidate(text);
+		assert.ok(!result.ok, text);
+		assert.match(result.error, field, text);
+	}
 });

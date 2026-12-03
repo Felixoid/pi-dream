@@ -7,7 +7,7 @@ export const NOTE_KINDS = ["core", "situational", "project"] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 export const NOTE_STATUSES = ["active", "retired"] as const;
 export type NoteStatus = (typeof NOTE_STATUSES)[number];
-export const CANDIDATE_ACTIONS = ["new", "support", "revise", "retire"] as const;
+export const CANDIDATE_ACTIONS = ["new", "support", "revise", "retire", "merge"] as const;
 export type CandidateAction = (typeof CANDIDATE_ACTIONS)[number];
 
 export interface Note {
@@ -30,14 +30,23 @@ export interface Evidence {
 	paraphrase: string;
 }
 
+export interface MergeSource {
+	path: string;
+	/** Hash of the source when the dream read it. */
+	sha256?: string;
+}
+
 export interface Candidate {
 	action: CandidateAction;
+	/** Where the note goes; for `merge`, defaults to the first source. */
 	target?: string;
 	targetSha256?: string;
+	/** For `merge`: the notes combined into one; every source but the target is retired. */
+	sources?: MergeSource[];
 	created?: string;
 	evidence: Evidence[];
 	rationale: string;
-	/** The proposed note in full, for `new` and `revise`. */
+	/** The proposed note in full, for `new`, `revise` and `merge`. */
 	note?: Note;
 }
 
@@ -151,27 +160,57 @@ function parseEvidence(value: unknown): Evidence[] | string {
 	return evidence;
 }
 
+const SHA256 = /^[0-9a-f]{64}$/;
+
+function parseSources(value: unknown): MergeSource[] | string {
+	if (!Array.isArray(value) || value.length < 2) return "sources: merge needs a list of at least two note paths";
+	const sources: MergeSource[] = [];
+	for (const item of value) {
+		const raw: Record<string, unknown> = item && typeof item === "object" ? (item as Record<string, unknown>) : { path: item };
+		const path = asString(raw.path);
+		if (!path || !validNotePath(path)) return `sources: ${String(path)} is not a note path under notes/`;
+		const sha = asString(raw.sha256);
+		if (sha && !SHA256.test(sha)) return `sources: sha256 of ${path} must be 64 hex characters`;
+		if (sources.some((s) => s.path === path)) return `sources: ${path} is listed twice`;
+		sources.push(sha ? { path, sha256: sha } : { path });
+	}
+	return sources;
+}
+
+/** Target, its hash and merge sources; returns an error naming the field, or the parsed parts. */
+function parseTargets(action: CandidateAction, data: Record<string, unknown>): Pick<Candidate, "target" | "targetSha256" | "sources"> | string {
+	const parts: Pick<Candidate, "target" | "targetSha256" | "sources"> = {};
+	if (action === "merge") {
+		const sources = parseSources(data.sources);
+		if (typeof sources === "string") return sources;
+		parts.sources = sources;
+	}
+	const target = asString(data.target) ?? parts.sources?.[0]?.path;
+	if (action !== "new" && !target) return `target: required for action ${action}`;
+	if (target && !validNotePath(target)) return `target: ${target} is not a note path under notes/`;
+	if (target) parts.target = target;
+	const targetSha256 = asString(data.target_sha256);
+	if (targetSha256 && !SHA256.test(targetSha256)) return "target_sha256: expected 64 hex characters";
+	if (targetSha256) parts.targetSha256 = targetSha256;
+	return parts;
+}
+
 export function parseCandidate(text: string): Parsed<"candidate", Candidate> {
 	const split = splitFrontmatter(text);
 	if ("error" in split) return { ok: false, error: split.error };
 	const { data, body } = split;
-	const action = data.action;
-	if (!CANDIDATE_ACTIONS.includes(action as CandidateAction)) return { ok: false, error: `action: expected one of ${CANDIDATE_ACTIONS.join(", ")}` };
-	const target = asString(data.target);
-	if (action !== "new" && !target) return { ok: false, error: `target: required for action ${String(action)}` };
-	if (target && !validNotePath(target)) return { ok: false, error: `target: ${target} is not a note path under notes/` };
-	const targetSha256 = asString(data.target_sha256);
-	if (targetSha256 && !/^[0-9a-f]{64}$/.test(targetSha256)) return { ok: false, error: "target_sha256: expected 64 hex characters" };
+	const action = data.action as CandidateAction;
+	if (!CANDIDATE_ACTIONS.includes(action)) return { ok: false, error: `action: expected one of ${CANDIDATE_ACTIONS.join(", ")}` };
+	const targets = parseTargets(action, data);
+	if (typeof targets === "string") return { ok: false, error: targets };
 	const evidence = parseEvidence(data.evidence);
 	if (typeof evidence === "string") return { ok: false, error: evidence };
 	const rationale = asString(data.rationale);
 	if (!rationale) return { ok: false, error: "rationale: required" };
-	const candidate: Candidate = { action: action as CandidateAction, evidence, rationale };
-	if (target) candidate.target = target;
-	if (targetSha256) candidate.targetSha256 = targetSha256;
+	const candidate: Candidate = { action, ...targets, evidence, rationale };
 	const created = asString(data.created);
 	if (created) candidate.created = created;
-	if (action === "new" || action === "revise") {
+	if (action === "new" || action === "revise" || action === "merge") {
 		if (!body.trim()) return { ok: false, error: `note: action ${action} needs the proposed note in the body` };
 		const note = parseNote(body.replace(/^\s*\n/, ""));
 		if (!note.ok) return { ok: false, error: `note: ${note.error}` };
@@ -184,6 +223,7 @@ export function serializeCandidate(candidate: Candidate): string {
 	const data: Record<string, unknown> = { action: candidate.action };
 	if (candidate.target) data.target = candidate.target;
 	if (candidate.targetSha256) data.target_sha256 = candidate.targetSha256;
+	if (candidate.sources) data.sources = candidate.sources.map((s) => (s.sha256 ? { path: s.path, sha256: s.sha256 } : { path: s.path }));
 	if (candidate.created) data.created = candidate.created;
 	data.evidence = candidate.evidence.map(formatEvidence);
 	data.rationale = candidate.rationale;
