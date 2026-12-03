@@ -1,0 +1,141 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { normalizeRemote, parseCandidate, parseNote, readNotes, serializeCandidate, serializeNote } from "../src/format.ts";
+import { tempRoot } from "./helpers.ts";
+
+const NOTE = `---
+kind: project
+project: github.com/clickhouse/clickhouse
+when: touching RWLock code
+status: active
+seen:
+  - mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e
+updated: 2026-12-02
+---
+When a second patch for the same class of hole appears, look for the structure that creates the class.
+
+Why: the fourth patch was a hot-path registry.
+`;
+
+test("a valid note parses into its frontmatter fields and body", () => {
+	const result = parseNote(NOTE);
+	assert.ok(result.ok, !result.ok ? result.error : "");
+	const { note } = result;
+	assert.equal(note.kind, "project");
+	assert.equal(note.project, "github.com/clickhouse/clickhouse");
+	assert.equal(note.when, "touching RWLock code");
+	assert.equal(note.status, "active");
+	assert.deepEqual(note.seen, ["mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e"]);
+	assert.equal(note.updated, "2026-12-02");
+	assert.match(note.body, /^When a second patch/);
+	assert.match(note.body, /Why: the fourth patch/);
+});
+
+test("a note survives a serialize and parse round trip, body unchanged", () => {
+	const first = parseNote(NOTE);
+	assert.ok(first.ok);
+	const again = parseNote(serializeNote(first.note));
+	assert.ok(again.ok);
+	assert.deepEqual(again.note, first.note);
+});
+
+test("invalid notes are rejected with the field named", () => {
+	const cases: Array<[string, RegExp]> = [
+		["---\nstatus: active\n---\nx\n", /kind/],
+		["---\nkind: core\nstatus: maybe\n---\nx\n", /status/],
+		["---\nkind: project\nwhen: w\n---\nx\n", /project/],
+		["---\nkind: situational\n---\nx\n", /when/],
+		["no frontmatter at all\n", /frontmatter/],
+	];
+	for (const [text, field] of cases) {
+		const result = parseNote(text);
+		assert.ok(!result.ok, text);
+		assert.match(result.error, field);
+	}
+});
+
+test("reading a notes folder skips invalid notes with a warning naming the file and keeps the rest", async () => {
+	const root = tempRoot();
+	const dir = join(root, "notes", "core");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "good.md"), "---\nkind: core\nstatus: active\n---\nGood note.\n");
+	writeFileSync(join(dir, "no-kind.md"), "---\nstatus: active\n---\nBroken.\n");
+	writeFileSync(join(dir, "bad-status.md"), "---\nkind: core\nstatus: unknown\n---\nBroken.\n");
+	writeFileSync(join(dir, "readme.txt"), "not a note");
+	const { notes, warnings } = await readNotes(root, "notes/core");
+	assert.deepEqual(notes.map((n) => n.path), ["notes/core/good.md"]);
+	assert.equal(warnings.length, 2);
+	assert.ok(warnings.some((w) => w.includes("notes/core/no-kind.md") && /kind/.test(w)));
+	assert.ok(warnings.some((w) => w.includes("notes/core/bad-status.md") && /status/.test(w)));
+});
+
+test("reading a missing notes folder gives no notes and no warnings", async () => {
+	assert.deepEqual(await readNotes(tempRoot(), "notes/core"), { notes: [], warnings: [] });
+});
+
+const EVIDENCE = "mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e a1b2c3d4: the user asked whether it was getting too complex";
+
+test("a new candidate parses with its evidence and the proposed note", () => {
+	const text = `---
+action: new
+evidence:
+  - "${EVIDENCE}"
+rationale: A short question flipped the approach.
+---
+---
+kind: core
+status: active
+---
+Step back when patches pile up.
+`;
+	const result = parseCandidate(text);
+	assert.ok(result.ok, !result.ok ? result.error : "");
+	const { candidate } = result;
+	assert.equal(candidate.action, "new");
+	assert.deepEqual(candidate.evidence, [
+		{ host: "mc-fel", date: "2026-12-02", session: "01a22dcf-cc89-76e0-9ed5-83a5148f988e", entry: "a1b2c3d4", paraphrase: "the user asked whether it was getting too complex" },
+	]);
+	assert.equal(candidate.note?.kind, "core");
+	assert.equal(candidate.note?.body.trim(), "Step back when patches pile up.");
+	const again = parseCandidate(serializeCandidate(candidate));
+	assert.ok(again.ok);
+	assert.deepEqual(again.candidate, candidate);
+});
+
+test("a support candidate needs a target and has no proposed note", () => {
+	const result = parseCandidate(`---\naction: support\ntarget: notes/core/x.md\ntarget_sha256: ${"a".repeat(64)}\nevidence:\n  - "${EVIDENCE}"\nrationale: Seen again.\n---\n`);
+	assert.ok(result.ok, !result.ok ? result.error : "");
+	assert.equal(result.candidate.target, "notes/core/x.md");
+	assert.equal(result.candidate.targetSha256, "a".repeat(64));
+	assert.equal(result.candidate.note, undefined);
+});
+
+test("invalid candidates are rejected with the field named", () => {
+	const head = (fields: string) => `---\n${fields}\n---\n`;
+	const ev = `evidence:\n  - "${EVIDENCE}"\nrationale: r`;
+	const note = "---\nkind: core\nstatus: active\n---\nBody.\n";
+	const cases: Array<[string, RegExp]> = [
+		[head(`action: revise\n${ev}`) + note, /target/],
+		[head(`action: merge\n${ev}`), /action/],
+		[head(`action: support\ntarget: ../outside.md\n${ev}`), /target/],
+		[head(`action: support\ntarget: notes/core/x.md\nrationale: r`), /evidence/],
+		[head(`action: support\ntarget: notes/core/x.md\nevidence:\n  - "no ids here"\nrationale: r`), /evidence/],
+		[head(`action: support\ntarget: notes/core/x.md\nevidence:\n  - "${EVIDENCE}"`), /rationale/],
+		[head(`action: new\n${ev}`), /note/],
+		[head(`action: new\n${ev}`) + "---\nstatus: active\n---\nBody.\n", /kind/],
+	];
+	for (const [text, field] of cases) {
+		const result = parseCandidate(text);
+		assert.ok(!result.ok, text);
+		assert.match(result.error, field, text);
+	}
+});
+
+test("SSH and HTTPS remotes normalize to the same project key", () => {
+	assert.equal(normalizeRemote("git@github.com:ClickHouse/ClickHouse.git"), "github.com/clickhouse/clickhouse");
+	assert.equal(normalizeRemote("https://github.com/ClickHouse/ClickHouse"), "github.com/clickhouse/clickhouse");
+	assert.equal(normalizeRemote("ssh://git@github.com:22/ClickHouse/ClickHouse.git/"), "github.com/clickhouse/clickhouse");
+	assert.equal(normalizeRemote("https://user:pw@gitlab.example.com/a/b.git\n"), "gitlab.example.com/a/b");
+});
