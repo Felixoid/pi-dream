@@ -183,3 +183,38 @@ if (existing.length > 0) {
 	);
 	return path;
 }
+
+export interface WorkerPlan {
+	/** Output file name to content; {sid} and {eid} become the first user entry's session and entry IDs. */
+	files?: Record<string, string>;
+	exitCode?: number;
+	sleepMs?: number;
+}
+
+/**
+ * A scriptable stand-in for the dream worker, driven by the JSON plan at FAKE_PLAN. It records its
+ * argv and environment in the run folder so tests can check how it was started.
+ */
+export function writePlanWorker(dir: string): string {
+	const path = join(dir, "plan-worker.mjs");
+	writeFileSync(
+		path,
+		`import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const run = process.env.PI_DREAM_RUN;
+const out = process.env.PI_DREAM_OUT;
+writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out }));
+const plan = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8"));
+const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md")).sort();
+const text = transcripts.map((n) => readFileSync(join(run, "transcripts", n), "utf8")).join("\\n");
+const marker = text.match(/^### (\\S+) (\\S+) user$/m) ?? [];
+for (const [name, content] of Object.entries(plan.files ?? {})) {
+  writeFileSync(join(out, name), content.replaceAll("{sid}", marker[1]).replaceAll("{eid}", marker[2]));
+}
+console.log("fake worker done");
+if (plan.sleepMs) await new Promise((r) => setTimeout(r, plan.sleepMs));
+process.exit(plan.exitCode ?? 0);
+`,
+	);
+	return path;
+}

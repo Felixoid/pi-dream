@@ -14,6 +14,8 @@ export interface DreamConfig {
 	budgetBytes: number;
 	toolResultCap: number;
 	maxSessionsPerDream: number;
+	/** Total transcript bytes one dream may read; the newest session always fits. */
+	maxDreamBytes: number;
 }
 
 export interface Environment {
@@ -24,7 +26,7 @@ export interface Environment {
 	env?: Record<string, string | undefined>;
 }
 
-const NUMERIC_KEYS = ["budgetBytes", "toolResultCap", "maxSessionsPerDream"] as const;
+const NUMERIC_KEYS = ["budgetBytes", "toolResultCap", "maxSessionsPerDream", "maxDreamBytes"] as const;
 
 function expandHome(path: string, home: string): string {
 	if (path === "~") return home;
@@ -74,6 +76,7 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 		budgetBytes: 16 * 1024,
 		toolResultCap: 2 * 1024,
 		maxSessionsPerDream: 20,
+		maxDreamBytes: 1.5 * 1024 * 1024,
 	};
 	for (const key of NUMERIC_KEYS) {
 		const value = raw[key];

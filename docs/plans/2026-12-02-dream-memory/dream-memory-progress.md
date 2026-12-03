@@ -8,9 +8,9 @@ Setup: done
 
 Started: 2026-12-02T18:00:00Z
 
-Last updated: 2026-12-03T20:35:14.934Z
+Last updated: 2026-12-03T20:38:25.583Z
 
-Feature phase: implementing (4/7)
+Feature phase: implementing (5/7)
 
 ## Requirements
 | # | Done | Requirement | Per-req ceremony | Commit |
@@ -19,8 +19,8 @@ Feature phase: implementing (4/7)
 | 2 | ✅ | Note and candidate format | — | 3ff6918 |
 | 3 | ✅ | Load memory at session start | — | bf946df |
 | 4 | ✅ | Track dreamed sessions | — | 0dc4141 |
-| 5 | 🔄 | Prepare transcripts | — | — |
-| 6 | ⬜ | Dream run | ⏸ full | — |
+| 5 | ✅ | Prepare transcripts | — | b567a4d |
+| 6 | 🔄 | Dream run | ⏸ full | — |
 | 7 | ⬜ | Review all candidates | ⏸ full | — |
 
 ## Execution summary
@@ -41,6 +41,8 @@ Feature phase: implementing (4/7)
 **R1 paths.** The design put config at `~/.pi/agent/pi-dream.json`, state and runs under `~/.pi/agent/pi-dream/`, and the memory root at `~/Nextcloud/pi-memory`. The user asked for a neutral default built around one dream dir inside pi's agent dir: `PI_DREAM_DIR` (default `<agent dir>/dreams`, where the agent dir comes from pi's exported `getAgentDir()`, so it follows `PI_CODING_AGENT_DIR`) holds `config.json`, `state.json` and `runs/`; `PI_DREAM_MEMORY` (default `<dream dir>/memory`) is the synced memory root, pointed at Nextcloud by env or a symlink. Sessions follow `PI_CODING_AGENT_SESSION_DIR`, then a `sessionsDir` config key, then `<agent dir>/sessions`, because pi does not export its effective sessions dir. The config file no longer sets the memory root; env does. Rejected: Nextcloud as the default, which ties a neutral package to one sync tool; reimplementing pi's path rules, which can drift from the running pi. Consequence for R5: runs and the default memory root are siblings, so the "run folder not under the memory root" check must resolve symlinks.
 
 **R2 merge action.** The design had four actions, which can only change one note at a time, so a dream could not combine overlapping notes without leaving a half-merged state if review approved only part of it. The user approved a fifth action, `merge`: `sources` lists two or more note paths (the extension fills each `sha256` from the snapshot), `target` is where the merged note goes and defaults to the first source, and the body is the merged note in full. R6 must check that every source exists in the snapshot and that a target outside the sources does not, and builds the merged note's `seen` from the sources' `seen` plus the evidence. R7 shows the merged note with each source, marks the candidate stale when any source hash changed, offers only reject, edit (as a new note) and skip when a source is gone, and on approval writes the merged note at the target and retires every other source, all before deleting the candidate. Rejected for now: `/dream --consolidate` over notes alone (a follow-up after R7) and usage-based forgetting (needs data we do not collect).
+
+**R6 dream run.** Additions to the design, all within its intent: `/dream` starts the worker in the background and returns, because pi awaits a command handler before reading the next input, so a blocking `/dream` would make `/dream cancel` impossible to type; the result arrives as a notification. A total transcript budget `maxDreamBytes` (default 1.5 MiB, user decision) joins `maxSessionsPerDream`; the newest session always goes in. The worker also gets `--no-prompt-templates`, and its instructions go in `<run>/prompt.md` through `--append-system-prompt`. A new project note must name the project of one of the dreamed sessions, and revise or merge must keep the target's kind and project, so the code catches a model that invents a repository or moves a note across folders. Frontmatter is parsed with YAML's failsafe schema (every value is text), so a hash or date never turns into a number. Follow-up noted by the user: a swarm of dream workers for later stages.
 
 ## Code digest
 

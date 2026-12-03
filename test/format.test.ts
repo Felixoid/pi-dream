@@ -21,7 +21,7 @@ Why: the fourth patch was a hot-path registry.
 
 test("a valid note parses into its frontmatter fields and body", () => {
 	const result = parseNote(NOTE);
-	assert.ok(result.ok, !result.ok ? result.error : "");
+	assert.ok(result.ok, result.ok ? "" : result.error);
 	const { note } = result;
 	assert.equal(note.kind, "project");
 	assert.equal(note.project, "github.com/clickhouse/clickhouse");
@@ -91,7 +91,7 @@ status: active
 Step back when patches pile up.
 `;
 	const result = parseCandidate(text);
-	assert.ok(result.ok, !result.ok ? result.error : "");
+	assert.ok(result.ok, result.ok ? "" : result.error);
 	const { candidate } = result;
 	assert.equal(candidate.action, "new");
 	assert.deepEqual(candidate.evidence, [
@@ -106,7 +106,7 @@ Step back when patches pile up.
 
 test("a support candidate needs a target and has no proposed note", () => {
 	const result = parseCandidate(`---\naction: support\ntarget: notes/core/x.md\ntarget_sha256: ${"a".repeat(64)}\nevidence:\n  - "${EVIDENCE}"\nrationale: Seen again.\n---\n`);
-	assert.ok(result.ok, !result.ok ? result.error : "");
+	assert.ok(result.ok, result.ok ? "" : result.error);
 	assert.equal(result.candidate.target, "notes/core/x.md");
 	assert.equal(result.candidate.targetSha256, "a".repeat(64));
 	assert.equal(result.candidate.note, undefined);
@@ -145,7 +145,7 @@ const MERGED_NOTE = "---\nkind: core\nstatus: active\n---\nOne lesson in place o
 test("a merge candidate lists its sources and carries the merged note; the target defaults to the first source", () => {
 	const text = `---\naction: merge\nsources:\n  - notes/core/a.md\n  - path: notes/core/b.md\n    sha256: ${"b".repeat(64)}\nevidence:\n  - "${EVIDENCE}"\nrationale: Two notes say the same thing.\n---\n${MERGED_NOTE}`;
 	const result = parseCandidate(text);
-	assert.ok(result.ok, !result.ok ? result.error : "");
+	assert.ok(result.ok, result.ok ? "" : result.error);
 	const { candidate } = result;
 	assert.deepEqual(candidate.sources, [{ path: "notes/core/a.md" }, { path: "notes/core/b.md", sha256: "b".repeat(64) }]);
 	assert.equal(candidate.target, "notes/core/a.md");
@@ -158,7 +158,7 @@ test("a merge candidate lists its sources and carries the merged note; the targe
 test("a merge may write the merged note to a new path", () => {
 	const text = `---\naction: merge\ntarget: notes/core/combined.md\nsources: [notes/core/a.md, notes/core/b.md]\nevidence:\n  - "${EVIDENCE}"\nrationale: r\n---\n${MERGED_NOTE}`;
 	const result = parseCandidate(text);
-	assert.ok(result.ok, !result.ok ? result.error : "");
+	assert.ok(result.ok, result.ok ? "" : result.error);
 	assert.equal(result.candidate.target, "notes/core/combined.md");
 });
 

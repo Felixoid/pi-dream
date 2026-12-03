@@ -76,7 +76,7 @@ export function splitFrontmatter(text: string): { data: Record<string, unknown>;
 	if (!match) return { error: "frontmatter: missing --- block at the start" };
 	let data: unknown;
 	try {
-		data = parseYaml(match[1] ?? "");
+		data = parseYaml(match[1] ?? "", { schema: "failsafe" });
 	} catch (error) {
 		return { error: `frontmatter: ${(error as Error).message.split("\n")[0]}` };
 	}
