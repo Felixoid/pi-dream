@@ -8,7 +8,7 @@ Setup: done
 
 Started: 2026-12-02T18:00:00Z
 
-Last updated: 2026-12-03T20:28:59.184Z
+Last updated: 2026-12-03T20:31:49.276Z
 
 Feature phase: implementing (3/7)
 
@@ -18,7 +18,7 @@ Feature phase: implementing (3/7)
 | 1 | ✅ | Config and memory layout | — | 18b2b8a |
 | 2 | ✅ | Note and candidate format | — | 3ff6918 |
 | 3 | ✅ | Load memory at session start | — | bf946df |
-| 4 | ⬜ | Track dreamed sessions | — | — |
+| 4 | 🔄 | Track dreamed sessions | — | — |
 | 5 | ⬜ | Prepare transcripts | — | — |
 | 6 | ⬜ | Dream run | ⏸ full | — |
 | 7 | ⬜ | Review all candidates | ⏸ full | — |
@@ -29,7 +29,7 @@ Feature phase: implementing (3/7)
 | 1 | Config and memory layout | loadConfig takes pi's own agent dir (getAgentDir from the pi package) and resolves a dream dir (PI_DREAM_DIR, default `<agent dir>/dreams`) that holds config.json, state and runs, and a memory root (PI_DREAM_MEMORY, default `<dream dir>/memory`); ensureLayout creates the folder tree; session start warns once when a custom memory root's parent is missing. | Paths moved to `<agent dir>/dreams` with env overrides (see deviation record); added maxSessionsPerDream (default 20), approved at setup. | test/config.test.ts: 10 tests green, including one warning and no prompt section for a missing parent |
 | 2 | Note and candidate format | src/format.ts parses and serializes notes and candidates from YAML frontmatter (the candidate's proposed note is a second frontmatter document in its body), validates each field with an error naming it, keeps unknown note keys for round trips, reads a notes folder skipping invalid files with a warning, and normalizes SSH and HTTPS remotes to host/owner/repo. | Candidates gain an optional created field (approved at setup) and a merge action (see deviation record) | test/format.test.ts: 12 tests green, including the revise-without-target error, both remote forms giving github.com/clickhouse/clickhouse, and merge parsing |
 | 3 | Load memory at session start | At session start src/loader.ts reads active core notes, active project notes from the folder of the cwd's normalized origin remote, and situational notes, then renders one dream_memory prompt section: core in full first, project notes in full while they fit the byte budget and as a path index after, situational notes as path and when lines. before_agent_start puts that session's snapshot into systemPromptOptions.sections, so mid-session syncs wait for the next session; all warnings go into one notification. | no | test/loader.test.ts: 8 tests green (retired excluded, remote filter, no Git, situational index, budget cut with one warning, snapshot per session); pi --mode rpc -e ./index.ts loads the extension |
-| 4 | Track dreamed sessions | | | |
+| 4 | Track dreamed sessions | src/sessions.ts walks the sessions dir for .jsonl files, leaves out the current session, and offers the ones the local state.json (in the dream dir, never synced) has no matching size and mtime for, newest first; markDreamed records size, mtime, run ID and time atomically and is the only thing that marks a session, so a failed or cancelled dream changes nothing. | State lives at <dream dir>/state.json per the R1 path change. | test/sessions.test.ts: 5 tests green, including a resumed (appended) session offered again and a corrupt state file starting empty with a warning |
 | 5 | Prepare transcripts | | | |
 | 6 | Dream run | | | |
 | 7 | Review all candidates | | | |
