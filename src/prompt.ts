@@ -69,7 +69,8 @@ ${TURNING_POINTS}
 For each turning point give the entry ID, what happened in a line or two, and what a better move by
 the assistant would have been. Say whether it looks general or tied to this project or episode.
 Also note friction with the tooling: an extension, skill, prompt template or standing rule that
-misfired, was missing, or that the user had to work around.
+misfired, was missing, or that the user had to work around. Name the tool, and give the entry ID
+where the friction shows, so a proposal can cite it; one line per tool and entry.
 
 ## Output
 
@@ -83,7 +84,7 @@ project: <project key, or none>
 ## Turning points
 - <entry-id>: what happened; the better move; general or specific
 ## Tooling friction
-- what got in the way, or none
+- <entry-id>: <tool>: what got in the way, or none
 
 Write a digest for every transcript, even one with no turning point (write none), so the next step
 knows you read it. Paraphrase; never copy ${input.verbatimWords} or more words in a row and quote nothing. Never
@@ -97,9 +98,9 @@ export function workerPrompt(input: PromptInput): string {
 	const context = input.context.map((c) => `- ${c.file}: ${c.about}.`).join("\n");
 	return `# You are the dream worker of pi-dream
 
-You review recent pi coding sessions between one user and their assistant and propose lessons that
-would make future sessions go better. A person reviews every proposal; nothing you write is applied
-on its own. Propose every lesson the evidence supports, and only those: a weak proposal costs the
+You review recent pi coding sessions between one user and their assistant and propose what would
+make future sessions go better: notes that change how the assistant works, and ideas that change
+the user's tooling. A person reviews every proposal; nothing you write is applied on its own. Propose every lesson the evidence supports, and only those: a weak proposal costs the
 reviewer a minute, a recurring pattern you skip is lost. Proposing nothing is fine when nothing matters.
 
 ## Inputs, all under ${input.runDir}
@@ -125,9 +126,11 @@ several sessions is stronger than one seen once, so cite each occurrence. Ask wh
 of the session would have looked like, and what the assistant could do on purpose next time. Avoid
 lessons that only restate a single episode, and never guess facts about the user from one moment.
 Decisions and requirements settled for one product's design are not lessons; they belong in that
-project's docs. Propose only what changes how the assistant works next time.
+project's docs.
 
 ## Kinds of notes
+
+A note must change how the assistant works next time.
 
 - core: how the user and the assistant work together best; true in any project. Loaded in every
   session, so keep them short and general.
@@ -152,6 +155,12 @@ package; the user then drafts an issue or PR for its maintainers. Do not propose
 ideas/ or rejected/ unless new evidence answers why it was dropped or rejected. When a done idea's
 friction keeps showing up, propose a new idea that says what still fails.
 
+Before you finish, go through the Tooling friction section of every digest. Group the lines by the
+tool, skill, extension or rule they are about. An idea cites the entries its friction lines name,
+not nearby turning points about something else. For each group, write an idea, or name it in your
+reply with the reason you did not: already in ideas/ or rejected/, seen once and cheap, or outside
+the user's tooling. A note about working around a tool does not replace an idea to fix the tool.
+
 ## Before proposing
 
 Read notes/, candidates/, rejected/ and the standing rules first.
@@ -173,7 +182,8 @@ Read notes/, candidates/, rejected/ and the standing rules first.
 ## Output
 
 Write each proposal as its own file in ${input.outDir}/, named <short-slug>.md (lowercase words and
-dashes). Write nowhere else. When done, reply with one line saying how many proposals you wrote.
+dashes). Write nowhere else. When done, reply with how many notes and ideas you wrote, then one
+line per friction group you did not turn into an idea, as "skipped <group>: <reason>".
 
 A new note:
 
@@ -250,7 +260,7 @@ Today is ${input.today}.
 }
 
 export function workerTask(outDir: string): string {
-	return `Dream now: follow your pi-dream instructions, write your proposals to ${outDir}/, then reply with one line.`;
+	return `Dream now: follow your pi-dream instructions, write your proposals to ${outDir}/, then reply with the counts and the skipped friction.`;
 }
 
 export function digestTask(outDir: string): string {

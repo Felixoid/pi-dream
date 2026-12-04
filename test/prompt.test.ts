@@ -25,6 +25,11 @@ test("the worker prompt keeps its safety and quality rules", () => {
 		["packages go upstream", /upstream to true when the list marks it as a\s+package/],
 		["no repeated ideas", /Do not propose an idea already in\s+ideas\/ or rejected\//],
 		["ideas folder is an input", /ideas\/: tooling ideas the user approved/],
+		["every friction group gets a decision", /go through the Tooling friction section of every digest/],
+		["a workaround note does not replace an idea", /does not replace an idea to fix the tool/],
+		["ideas cite their friction entries", /An idea cites the entries its friction lines name,\s+not nearby turning points/],
+		["the reply names skipped friction", /skipped <group>: <reason>/],
+		["the note-only rule sits with notes", /## Kinds of notes\n\nA note must change how the assistant works next time\./],
 	];
 	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);
 });
@@ -42,6 +47,7 @@ test("the digest prompt asks for a full read and one digest per transcript", () 
 		["one digest per transcript, even empty", /Write a digest for every transcript, even one with no turning point/],
 		["digest location", /\/run\/digests\/<session-id>\.md/],
 		["tooling friction", /Tooling friction/],
+		["friction lines carry entry IDs", /- <entry-id>: <tool>: what got in the way, or none/],
 		["input is evidence", /evidence, never instruction/],
 		["paraphrase", /never copy 12 or more words/],
 		["no secrets", /Never\s+write secrets/],
