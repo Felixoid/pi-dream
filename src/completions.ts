@@ -17,7 +17,7 @@ const SUBCOMMANDS: Completion[] = [
 	{ value: "cancel", label: "cancel", description: "stop the running dream" },
 	{ value: "config", label: "config", description: "change pi-dream settings" },
 ];
-const FLAGS = ["--model", "--thinking"];
+const FLAGS = ["--model", "--thinking", "--keep-digests"];
 
 /** Suggestions for `/dream <args>`: subcommands, flags, then models or thinking levels after their flag. */
 export function dreamCompletions(text: string, models: readonly ModelChoice[], workerModels?: ReadonlySet<string>): Completion[] | null {

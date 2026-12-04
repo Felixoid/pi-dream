@@ -9,9 +9,9 @@ const MODELS = [
 const values = (text: string) => dreamCompletions(text, MODELS)?.map((c) => c.value) ?? null;
 
 test("an empty argument offers the subcommands and both flags", () => {
-	assert.deepEqual(values(""), ["cancel", "config", "--model ", "--thinking "]);
+	assert.deepEqual(values(""), ["cancel", "config", "--model ", "--thinking ", "--keep-digests "]);
 	assert.deepEqual(values("c"), ["cancel", "config"]);
-	assert.deepEqual(values("--"), ["--model ", "--thinking "]);
+	assert.deepEqual(values("--"), ["--model ", "--thinking ", "--keep-digests "]);
 });
 
 test("after --model, models are offered as provider/id, matched anywhere in the name", () => {
@@ -27,8 +27,10 @@ test("after --thinking, the levels are offered", () => {
 });
 
 test("a flag already given is not offered again, and subcommands take no arguments", () => {
-	assert.deepEqual(values("--model a/b "), ["--model a/b --thinking "]);
-	assert.deepEqual(values("--model a/b --thinking low "), null);
+	assert.deepEqual(values("--model a/b "), ["--model a/b --thinking ", "--model a/b --keep-digests "]);
+	assert.deepEqual(values("--keep-digests "), ["--keep-digests --model ", "--keep-digests --thinking "]);
+	assert.deepEqual(values("--model a/b --thinking low "), ["--model a/b --thinking low --keep-digests "]);
+	assert.deepEqual(values("--model a/b --thinking low --keep-digests "), null);
 	assert.equal(values("cancel "), null);
 	assert.equal(values("config "), null);
 });

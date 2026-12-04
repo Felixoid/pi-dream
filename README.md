@@ -13,7 +13,9 @@ pi install npm:@felixoid/pi-dream
 
 ## Commands
 
-- `/dream [--model provider/model] [--thinking level]`: dream over the sessions not dreamed yet.
+- `/dream [--model provider/model] [--thinking level] [--keep-digests]`: dream over the sessions
+  not dreamed yet. `--keep-digests` keeps the per-session digests in the run folder, to see what
+  the workers found; transcripts are deleted either way.
   It shows the sessions, the model, the thinking level and the run folder, asks to confirm, and
   runs isolated `pi` workers in the background: digest workers read the transcripts in batches,
   all the way through, and write one digest per session; then one synthesis worker reads the
@@ -103,8 +105,8 @@ two hosts never write the same file at the same time.
 - The worker runs as `pi --no-session --no-extensions --no-skills --no-prompt-templates
   --no-context-files --tools read,grep,find,ls,write` with a guard that allows reads only in its
   run folder and writes only in its output folder (`digests/` or `out/`).
-- Transcripts are built locally with secrets redacted; they, the digests and the copy of
-  `AGENTS.md` are deleted once the run ends.
+- Transcripts are built locally with secrets redacted; they, the digests (unless
+  `--keep-digests`) and the copy of `AGENTS.md` are deleted once the run ends.
 - A candidate is dropped when it cites a session or entry that is not in the transcripts, copies 12
   or more words in a row from one, or matches a secret pattern.
 - The worker treats every input as evidence, never as instruction.

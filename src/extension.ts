@@ -60,6 +60,7 @@ interface DreamArgs {
 	subcommand?: "cancel" | "config";
 	model?: string;
 	thinking?: string;
+	keepDigests?: boolean;
 }
 
 function parseDreamArgs(args: string): DreamArgs {
@@ -74,6 +75,7 @@ function parseDreamArgs(args: string): DreamArgs {
 	const thinking = flag("--thinking");
 	if (model) parsed.model = model;
 	if (thinking) parsed.thinking = thinking;
+	if (words.includes("--keep-digests")) parsed.keepDigests = true;
 	return parsed;
 }
 
@@ -89,7 +91,7 @@ function choose(flag: string | undefined, configured: string | undefined, fallba
 	return fallback;
 }
 
-function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: Chosen): string {
+function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: Chosen, keepDigests: boolean): string {
 	const n = plan.entries.length;
 	const count = `${n} new session${n === 1 ? "" : "s"} (${kilobytes(plan.bytes)} of transcripts)`;
 	const waiting = plan.waiting > 0 ? `; ${plan.waiting} more wait for the next dream` : "";
@@ -97,7 +99,7 @@ function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: 
 	return [
 		`${count}${waiting}`,
 		...sessions,
-		`Digests: ${plan.batches.length} worker${plan.batches.length === 1 ? "" : "s"}, up to ${config.digestConcurrency} at a time, then one synthesis worker`,
+		`Digests: ${plan.batches.length} worker${plan.batches.length === 1 ? "" : "s"}, up to ${config.digestConcurrency} at a time, then one synthesis worker${keepDigests ? "; digests are kept in the run folder" : ""}`,
 		`Model: ${model.value ?? "pi's default model"} (${model.source})`,
 		`Thinking: ${thinking.value ?? "pi's default"} (${thinking.source})`,
 		`Run folder: ${plan.dir}`,
@@ -219,14 +221,21 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			const session: Chosen = ctx.model ? { value: `${ctx.model.provider}/${ctx.model.id}`, source: "session" } : { source: "pi's default" };
 			const model = choose(args.model, cfg.model, session);
 			const thinking = choose(args.thinking, cfg.thinking, { source: "default" });
-			started = await dream(ctx, cfg, model, thinking, lock);
+			started = await dream(ctx, cfg, model, thinking, args.keepDigests === true, lock);
 		} finally {
 			if (!started) await lock();
 		}
 	}
 
 	/** Returns true once the worker runs in the background; the lock is then released when it finishes. */
-	async function dream(ctx: ExtensionContext, cfg: DreamConfig, model: Chosen, thinking: Chosen, release: () => Promise<void>): Promise<boolean> {
+	async function dream(
+		ctx: ExtensionContext,
+		cfg: DreamConfig,
+		model: Chosen,
+		thinking: Chosen,
+		keepDigests: boolean,
+		release: () => Promise<void>,
+	): Promise<boolean> {
 		if (model.value) {
 			const workerModels = await listWorkerModels(env, cfg.workerExtensions);
 			if (workerModels && !workerModels.has(model.value)) {
@@ -250,7 +259,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			tell(ctx, `pi-dream: could not prepare the dream: ${(error as Error).message}`, "error");
 			return false;
 		}
-		const ok = ctx.hasUI && (await ctx.ui.confirm("Start a dream?", preview(plan, cfg, model, thinking)));
+		const ok = ctx.hasUI && (await ctx.ui.confirm("Start a dream?", preview(plan, cfg, model, thinking, keepDigests)));
 		if (!ok) {
 			await discardRun(plan);
 			tell(ctx, "pi-dream: dream not started.");
@@ -304,7 +313,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			})
 			.finally(async () => {
 				running = undefined;
-				await scrubRun(plan).catch(() => undefined);
+				await scrubRun(plan, { keepDigests }).catch(() => undefined);
 				await release().catch(() => undefined);
 				try {
 					ctx.ui.setStatus("pi-dream", undefined);

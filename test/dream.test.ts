@@ -469,6 +469,18 @@ test("digests: transcripts are split into batches of digestBatchBytes, each read
 	assert.ok(!existsSync(join(runDir!, "digests")), "digests are scrubbed with the transcripts");
 });
 
+test("--keep-digests keeps the digests in the finished run folder; the transcripts still go", async () => {
+	const t = setup({ plan: {}, sessions: 2 });
+	await t.start();
+	await t.run("--keep-digests");
+	const dialog = t.session.dialogs[0];
+	assert.equal(dialog?.method, "confirm");
+	assert.match(dialog.method === "confirm" ? dialog.message : "", /digests are kept in the run folder/);
+	const [runDir] = t.runDirs();
+	assert.deepEqual(readdirSync(join(runDir!, "digests")).sort(), ["5e550000-0000-0000-0000-000000000001.md", "5e550000-0000-0000-0000-000000000002.md"]);
+	for (const gone of ["transcripts", "notes", "candidates", "rejected"]) assert.ok(!existsSync(join(runDir!, gone)), gone);
+});
+
 test("digests: a session without a digest stays new for the next dream", async () => {
 	const skipped = "5e550000-0000-0000-0000-000000000002";
 	const t = setup({ plan: { digest: { skip: [skipped] } }, sessions: 2 });

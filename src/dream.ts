@@ -163,8 +163,11 @@ export async function discardRun(plan: DreamPlan): Promise<void> {
 }
 
 /** Deletes the transcripts and memory copies of a finished run; run.json, prompt.md, out/ and worker.log stay. */
-export async function scrubRun(plan: DreamPlan): Promise<void> {
-	for (const dir of RUN_SCRATCH) await rm(join(plan.dir, dir), { recursive: true, force: true });
+export async function scrubRun(plan: DreamPlan, options: { keepDigests?: boolean } = {}): Promise<void> {
+	for (const dir of RUN_SCRATCH) {
+		if (options.keepDigests && dir === "digests") continue;
+		await rm(join(plan.dir, dir), { recursive: true, force: true });
+	}
 }
 
 /** Keeps the newest `keep` run folders, so the run about to start makes `keep + 1`; run IDs start with a UTC timestamp, so names sort by age. */
