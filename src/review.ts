@@ -5,12 +5,16 @@ import { type NoteText, readNoteFile, writeAtomic, writeUnique } from "./files.t
 import {
 	type Candidate,
 	formatEvidence,
+	type Idea,
+	type IdeaFile,
 	type Note,
 	notePath,
 	parseCandidate,
+	parseIdeaFile,
 	parseNote,
 	pathKind,
 	seenLine,
+	serializeIdeaFile,
 	serializeNote,
 	serializeRejected,
 	sha256,
@@ -183,6 +187,25 @@ function describe(p: Pending, index: number, total: number, state: Assessment, r
 	return head.join("\n");
 }
 
+/** One line naming an idea's change, target and name, as menus show it. */
+export function ideaTitle(idea: Idea): string {
+	const where = idea.projects?.length ? ` in ${idea.projects.join(", ")}` : "";
+	return `${idea.change} ${idea.target} ${idea.name}${idea.upstream ? " (upstream)" : ""}${where}`;
+}
+
+function describeIdea(p: Pending, idea: Idea, index: number, total: number): string {
+	const c = p.candidate;
+	return [
+		`Review ${index} of ${total}: ${p.rel}`,
+		`Idea: ${ideaTitle(idea)}`,
+		`Rationale: ${c.rationale}`,
+		"Evidence:",
+		...c.evidence.map((e) => `- ${formatEvidence(e)}`),
+		"",
+		idea.body.trimEnd(),
+	].join("\n");
+}
+
 function slugOf(rel: string): string {
 	return stripDatePrefix(basename(rel));
 }
@@ -253,6 +276,7 @@ class Review {
 
 	async one(p: Pending, index: number, total: number): Promise<Outcome> {
 		const c = p.candidate;
+		if (c.idea) return this.oneIdea(p, c.idea, index, total);
 		for (;;) {
 			const state = await assess(this.r.memoryRoot, c);
 			const result = resultNote(c, state.currents, this.r.today);
@@ -282,6 +306,37 @@ class Review {
 			const applied = await this.apply(p, edited, state);
 			if (applied === "again") continue;
 			return applied === "done" ? "approved" : applied === "elsewhere" ? "elsewhere" : "skipped";
+		}
+	}
+
+	/** An idea touches no note: approving files it in ideas/ for the user to act on with /dream ideas. */
+	private async oneIdea(p: Pending, proposed: Idea, index: number, total: number): Promise<Outcome> {
+		let idea = proposed;
+		for (;;) {
+			const choice = await this.r.ctx.ui.select(describeIdea(p, idea, index, total), ["Approve", "Edit", "Reject", "Skip"]);
+			if (choice === undefined) return "stop";
+			if (choice === "Skip") return "skipped";
+			if (choice === "Reject") {
+				const rejected = await this.reject(p);
+				if (rejected === "back") continue;
+				return rejected;
+			}
+			if (choice === "Edit") {
+				const text = await this.r.ctx.ui.editor("Edit the idea, then save to approve", serializeIdeaFile({ status: "open", idea, seen: [] }));
+				if (text === undefined) continue;
+				const parsed = parseIdeaFile(text);
+				if (!parsed.ok) {
+					this.notify(`pi-dream: the edited idea is invalid (${parsed.error}); nothing written.`, "error");
+					continue;
+				}
+				idea = parsed.file.idea;
+			}
+			if (!(await this.stillPending(p))) return "elsewhere";
+			const file: IdeaFile = { status: "open", idea, seen: evidenceSeen(p.candidate), created: this.r.today, updated: this.r.today };
+			const name = await writeUnique(this.path("ideas"), slugOf(p.rel), serializeIdeaFile(file));
+			this.notify(`pi-dream: wrote ideas/${name}; act on it with /dream ideas.`);
+			await this.removeCandidate(p);
+			return "approved";
 		}
 	}
 

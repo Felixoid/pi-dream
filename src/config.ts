@@ -172,7 +172,7 @@ export function memoryRootUsable(config: DreamConfig): boolean {
 
 export async function ensureLayout(config: DreamConfig): Promise<void> {
 	if (!memoryRootUsable(config)) throw new Error(`memory root ${config.memoryRoot}: its parent folder does not exist`);
-	for (const dir of ["notes/core", "notes/situational", "notes/project", `candidates/${config.host}`, "rejected"]) {
+	for (const dir of ["notes/core", "notes/situational", "notes/project", `candidates/${config.host}`, "rejected", "ideas"]) {
 		await mkdir(join(config.memoryRoot, dir), { recursive: true });
 	}
 }

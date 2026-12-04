@@ -20,7 +20,7 @@ import {
 	serializeNote,
 	validNotePath,
 } from "./format.ts";
-import { digestPrompt, digestTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
+import { type ContextFile, digestPrompt, digestTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
 import { createRunFolder, findSecret, prepareTranscript, type Transcript } from "./transcripts.ts";
 import { extensionArgs, workerCommand } from "./worker-models.ts";
@@ -31,7 +31,9 @@ const MAX_CANDIDATE_BYTES = 64 * 1024;
 /** How long a worker gets between SIGTERM and SIGKILL. */
 const KILL_GRACE_MS = 5000;
 /** Run folder content that holds session text or copies of the shared memory; deleted once a run ends. */
-const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected", "context", "digests", "coverage.jsonl"];
+const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected", "ideas", "context", "digests", "coverage.jsonl"];
+/** Memory folders the worker gets a copy of. */
+const MEMORY_COPIES = ["notes", "candidates", "rejected", "ideas"];
 /** The user's standing rules in pi's agent dir, in the order pi looks for them. */
 const CONTEXT_FILES = ["AGENTS.md", "CLAUDE.md"];
 /** A transcript counts as read in full when the worker saw at least this share of its lines. */
@@ -95,7 +97,7 @@ async function copyNotes(from: string, to: string): Promise<void> {
 }
 
 /** Creates the run folder: transcripts within the limits, a snapshot of the shared memory, the prompt and the output folder. */
-export async function prepareDream(config: DreamConfig, eligible: SessionFile[], now: Date): Promise<DreamPlan> {
+export async function prepareDream(config: DreamConfig, eligible: SessionFile[], now: Date, extra: { tooling?: string } = {}): Promise<DreamPlan> {
 	const run = await createRunFolder(config, now);
 	try {
 		const entries: DreamEntry[] = [];
@@ -109,13 +111,17 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 		}
 		await mkdir(join(run.dir, "transcripts"));
 		for (const { transcript: t } of entries) await writeFile(join(run.dir, "transcripts", `${t.sessionId}.md`), t.text, { mode: 0o600 });
-		for (const dir of ["notes", "candidates", "rejected"]) await copyNotes(join(config.memoryRoot, dir), join(run.dir, dir));
-		const context: string[] = [];
+		for (const dir of MEMORY_COPIES) await copyNotes(join(config.memoryRoot, dir), join(run.dir, dir));
+		const context: ContextFile[] = [];
+		await mkdir(join(run.dir, "context"));
 		const rules = CONTEXT_FILES.map((name) => join(config.agentDir, name)).find((path) => existsSync(path));
 		if (rules) {
-			await mkdir(join(run.dir, "context"));
 			await copyFile(rules, join(run.dir, "context", "AGENTS.md"));
-			context.push("context/AGENTS.md");
+			context.push({ file: "context/AGENTS.md", about: "the user's standing rules, loaded in every session" });
+		}
+		if (extra.tooling) {
+			await writeFile(join(run.dir, "context", "tooling.md"), extra.tooling);
+			context.push({ file: "context/tooling.md", about: "the user's skills, prompt templates and extensions, and who owns each" });
 		}
 		const outDir = join(run.dir, "out");
 		const digestDir = join(run.dir, "digests");
@@ -549,7 +555,14 @@ async function validate(text: string, slug: string, ctx: ValidationContext): Pro
 	const targetError = await resolveTargets(candidate, slug, mergeSeen(candidate.evidence.map(seenLine)), ctx);
 	if (targetError) return targetError;
 
-	const prose = [candidate.rationale, ...candidate.evidence.map((e) => e.paraphrase), candidate.note?.when ?? "", candidate.note?.body ?? ""].join("\n");
+	const prose = [
+		candidate.rationale,
+		...candidate.evidence.map((e) => e.paraphrase),
+		candidate.note?.when ?? "",
+		candidate.note?.body ?? "",
+		candidate.idea?.name ?? "",
+		candidate.idea?.body ?? "",
+	].join("\n");
 	const copied = ctx.verbatim.find(prose);
 	if (copied) return `copies ${VERBATIM_WORDS} or more words from a transcript: "${copied}"`;
 	if (findSecret(serializeCandidate(candidate))) return "contains something that looks like a secret";
@@ -601,6 +614,8 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			note.seen = mergeSeen(...seen, evidenceSeen);
 			return undefined;
 		}
+		case "idea":
+			return candidate.idea ? undefined : "idea needs the proposed change";
 	}
 }
 

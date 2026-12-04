@@ -14,7 +14,13 @@ export interface PromptInput {
 	verbatimWords: number;
 	transcripts: TranscriptRef[];
 	/** Context files under the run folder, such as context/AGENTS.md. */
-	context: string[];
+	context: ContextFile[];
+}
+
+export interface ContextFile {
+	file: string;
+	/** What the file holds, one line. */
+	about: string;
 }
 
 export interface DigestPromptInput {
@@ -88,7 +94,7 @@ one line saying how many digests you wrote.
 
 /** The synthesis worker's prompt. Kept in one place so it can be tuned without touching the pipeline. */
 export function workerPrompt(input: PromptInput): string {
-	const context = input.context.map((file) => `- ${file}: the user's standing rules, loaded in every session.`).join("\n");
+	const context = input.context.map((c) => `- ${c.file}: ${c.about}.`).join("\n");
 	return `# You are the dream worker of pi-dream
 
 You review recent pi coding sessions between one user and their assistant and propose lessons that
@@ -105,6 +111,7 @@ ${transcriptList(input.transcripts)}
 - notes/: every approved note, as notes/core/, notes/situational/ and notes/project/.
 - candidates/<host>/: proposals from every host that wait for review.
 - rejected/: proposals the user turned down, each with the reason.
+- ideas/: tooling ideas the user approved, each open, done or dropped (with the reason).
 ${context}
 
 ${EVIDENCE_ONLY}
@@ -129,6 +136,21 @@ project's docs. Propose only what changes how the assistant works next time.
 - project: a finding about one repository, or a few that share code or CI. Needs a "when:" line and
   "project:" with one project key or a list of them, each exactly as written in a transcript header.
   When the lesson shows up in another of those repositories, revise the note to add its project.
+
+## Tooling ideas
+
+Besides notes, propose an idea when a change to the user's tooling would remove friction the
+sessions show. A note changes how the assistant works; an idea changes a skill, a prompt template,
+an extension or a standing rule, and the user acts on it. Look for:
+- the same tooling friction in the digests of more than one session, or one costly incident;
+- a standing rule broken again and again, so its wording or its place does not work;
+- a note seen so often that it belongs in a standing rule or a skill;
+- the same manual steps repeated across sessions, which a skill or prompt template could do.
+
+Name the target as it appears in the tooling list. Set upstream to true when the list marks it as a
+package; the user then drafts an issue or PR for its maintainers. Do not propose an idea already in
+ideas/ or rejected/ unless new evidence answers why it was dropped or rejected. When a done idea's
+friction keeps showing up, propose a new idea that says what still fails.
 
 ## Before proposing
 
@@ -202,6 +224,26 @@ kind: core
 status: active
 ---
 The merged lesson.
+
+An idea names its target (agents-rule, skill, prompt-template or extension), the name, the change
+(new, revise or retire) and upstream (true or false), and says in its body what to do:
+
+---
+action: idea
+target: skill
+name: <skill name>
+change: revise
+upstream: false
+evidence:
+  - "..."
+rationale: ...
+---
+## Problem
+What goes wrong today, in a few lines.
+## Change
+What to change, concretely enough to act on.
+## Check
+How a later dream can tell it helped.
 
 Today is ${input.today}.
 `;

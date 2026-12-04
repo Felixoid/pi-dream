@@ -28,8 +28,24 @@ pi install npm:@felixoid/pi-dream
 - `/dream cancel`: stop a running dream. Nothing is filed and the sessions stay new.
 - `/dream config`: change the settings below in a menu; each value picker starts with "Reset to
   default", and nothing is written until you choose Save.
+- `/dream ideas`: act on approved tooling ideas: put a work prompt in the editor, mark an idea done,
+  or drop it with a reason.
 - `/dream-review`: walk every pending candidate from every host, oldest first: approve, edit,
   reject (with a one-line reason) or skip.
+
+## Tooling ideas
+
+Besides notes, a dream can propose an idea: a change to a skill, a prompt template, an extension or
+a rule in your `AGENTS.md` that would remove friction seen in the sessions. The worker gets a list
+of your skills, templates and extensions (from pi's registered commands and tools), with who owns
+each: yours, a project's, or a package's.
+
+An approved idea goes to `ideas/` and is never loaded into sessions; it is for you, not the
+assistant. `/dream ideas` lists the open ones. "Work on it" puts a prompt in the editor that asks
+the session to plan the change and wait for your approval; for a package's resource, it asks for a
+drafted issue or PR instead, and posts nothing. pi-dream itself never edits your tooling. Later
+dreams see `ideas/`, so they do not propose an idea twice, and can tell when a done idea's friction
+keeps showing up.
 
 ## What pi loads
 
@@ -59,6 +75,7 @@ A project note's `project:` holds one key or a list, for repositories that share
   notes/project/<slug>.md
   candidates/<host>/<date>-<slug>.md
   rejected/<date>-<slug>.md
+  ideas/<slug>.md
 ```
 
 ## Sharing between hosts

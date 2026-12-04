@@ -7,8 +7,38 @@ export const NOTE_KINDS = ["core", "situational", "project"] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 export const NOTE_STATUSES = ["active", "retired"] as const;
 export type NoteStatus = (typeof NOTE_STATUSES)[number];
-export const CANDIDATE_ACTIONS = ["new", "support", "revise", "retire", "merge"] as const;
+export const CANDIDATE_ACTIONS = ["new", "support", "revise", "retire", "merge", "idea"] as const;
 export type CandidateAction = (typeof CANDIDATE_ACTIONS)[number];
+export const IDEA_TARGETS = ["agents-rule", "skill", "prompt-template", "extension"] as const;
+export type IdeaTarget = (typeof IDEA_TARGETS)[number];
+export const IDEA_CHANGES = ["new", "revise", "retire"] as const;
+export type IdeaChange = (typeof IDEA_CHANGES)[number];
+export const IDEA_STATUSES = ["open", "done", "dropped"] as const;
+export type IdeaStatus = (typeof IDEA_STATUSES)[number];
+
+/** A proposed change to the user's tooling; pi-dream never applies it, the user or a later session does. */
+export interface Idea {
+	target: IdeaTarget;
+	/** The skill, template or extension name, or the rule's subject; a new name for `new`. */
+	name: string;
+	change: IdeaChange;
+	/** The target comes from a package; acting on it means drafting an issue or PR for its maintainers. */
+	upstream: boolean;
+	projects?: string[];
+	/** Problem, change and how to check it helped, in markdown. */
+	body: string;
+}
+
+/** An approved idea in `ideas/`, waiting for the user to act on it. */
+export interface IdeaFile {
+	status: IdeaStatus;
+	idea: Idea;
+	seen: string[];
+	created?: string;
+	updated?: string;
+	/** Why it was dropped. */
+	reason?: string;
+}
 
 export interface Note {
 	kind: NoteKind;
@@ -49,6 +79,8 @@ export interface Candidate {
 	rationale: string;
 	/** The proposed note in full, for `new`, `revise` and `merge`. */
 	note?: Note;
+	/** The proposed tooling change, for `idea`. */
+	idea?: Idea;
 }
 
 export type Parsed<K extends string, T> = ({ ok: true } & Record<K, T>) | { ok: false; error: string };
@@ -191,12 +223,14 @@ export function stripDatePrefix(name: string): string {
 /** What `rejected/` keeps of a turned-down candidate: no evidence, just enough for a dream not to propose it again. */
 export function serializeRejected(candidate: Candidate, fields: { from: string; rejected: string; reason: string }): string {
 	const head: Record<string, unknown> = { action: candidate.action };
+	if (candidate.idea) Object.assign(head, ideaFields(candidate.idea));
 	if (candidate.target) head.target = candidate.target;
 	if (candidate.sources) head.sources = candidate.sources.map((s) => s.path);
 	Object.assign(head, fields);
 	const body = [`Rationale: ${candidate.rationale}`];
 	const note = candidate.note;
 	if (note) body.push("", "Proposed note:", ...(note.when ? [`when: ${note.when}`] : []), note.body.trim());
+	if (candidate.idea) body.push("", "Proposed idea:", candidate.idea.body.trim());
 	return `---\n${stringifyYaml(head, { lineWidth: 0 }).trimEnd()}\n---\n${body.join("\n")}\n`;
 }
 
@@ -238,6 +272,7 @@ function parseTargets(action: CandidateAction, data: Record<string, unknown>): P
 		if (typeof sources === "string") return sources;
 		parts.sources = sources;
 	}
+	if (action === "idea") return parts;
 	const target = asString(data.target) ?? parts.sources?.[0]?.path;
 	if (action !== "new" && !target) return `target: required for action ${action}`;
 	if (target && !validNotePath(target)) return `target: ${target} is not a note path under notes/`;
@@ -269,7 +304,61 @@ export function parseCandidate(text: string): Parsed<"candidate", Candidate> {
 		if (!note.ok) return { ok: false, error: `note: ${note.error}` };
 		candidate.note = note.note;
 	}
+	if (action === "idea") {
+		const idea = parseIdeaFields(data, body);
+		if (typeof idea === "string") return { ok: false, error: idea };
+		candidate.idea = idea;
+	}
 	return { ok: true, candidate };
+}
+
+/** The idea's own fields, shared by idea candidates and approved idea files. */
+function parseIdeaFields(data: Record<string, unknown>, body: string): Idea | string {
+	const target = asString(data.target);
+	if (!IDEA_TARGETS.includes(target as IdeaTarget)) return `target: an idea targets one of ${IDEA_TARGETS.join(", ")}`;
+	const name = asString(data.name);
+	if (!name) return "name: required for an idea";
+	const change = asString(data.change) ?? "revise";
+	if (!IDEA_CHANGES.includes(change as IdeaChange)) return `change: expected one of ${IDEA_CHANGES.join(", ")}`;
+	const upstream = asString(data.upstream) ?? "false";
+	if (upstream !== "true" && upstream !== "false") return "upstream: expected true or false";
+	const projects = parseProjects(data.project);
+	if (typeof projects === "string") return projects;
+	if (!body.trim()) return "idea: the body must say the problem, the change and how to check it";
+	const idea: Idea = { target: target as IdeaTarget, name, change: change as IdeaChange, upstream: upstream === "true", body: body.replace(/^\s*\n/, "") };
+	if (projects.length > 0) idea.projects = projects;
+	return idea;
+}
+
+function ideaFields(idea: Idea): Record<string, unknown> {
+	const data: Record<string, unknown> = { target: idea.target, name: idea.name, change: idea.change, upstream: String(idea.upstream) };
+	if (idea.projects?.length) data.project = idea.projects.length === 1 ? idea.projects[0] : idea.projects;
+	return data;
+}
+
+export function parseIdeaFile(text: string): Parsed<"file", IdeaFile> {
+	const split = splitFrontmatter(text);
+	if ("error" in split) return { ok: false, error: split.error };
+	const { data, body } = split;
+	const status = asString(data.status) ?? "open";
+	if (!IDEA_STATUSES.includes(status as IdeaStatus)) return { ok: false, error: `status: expected one of ${IDEA_STATUSES.join(", ")}` };
+	const idea = parseIdeaFields(data, body);
+	if (typeof idea === "string") return { ok: false, error: idea };
+	const seen = stringList(data.seen, "seen");
+	if (typeof seen === "string") return { ok: false, error: seen };
+	const file: IdeaFile = { status: status as IdeaStatus, idea, seen };
+	for (const key of ["created", "updated", "reason"] as const) {
+		const value = asString(data[key]);
+		if (value) file[key] = value;
+	}
+	return { ok: true, file };
+}
+
+export function serializeIdeaFile(file: IdeaFile): string {
+	const data: Record<string, unknown> = { status: file.status, ...ideaFields(file.idea) };
+	if (file.seen.length > 0) data.seen = file.seen;
+	for (const key of ["created", "updated", "reason"] as const) if (file[key]) data[key] = file[key];
+	return `---\n${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n---\n${file.idea.body}`;
 }
 
 export function serializeCandidate(candidate: Candidate): string {
@@ -277,10 +366,12 @@ export function serializeCandidate(candidate: Candidate): string {
 	if (candidate.target) data.target = candidate.target;
 	if (candidate.targetSha256) data.target_sha256 = candidate.targetSha256;
 	if (candidate.sources) data.sources = candidate.sources.map((s) => (s.sha256 ? { path: s.path, sha256: s.sha256 } : { path: s.path }));
+	if (candidate.idea) Object.assign(data, ideaFields(candidate.idea));
 	if (candidate.created) data.created = candidate.created;
 	data.evidence = candidate.evidence.map(formatEvidence);
 	data.rationale = candidate.rationale;
 	const head = `---\n${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n---\n`;
+	if (candidate.idea) return head + candidate.idea.body;
 	return candidate.note ? head + serializeNote(candidate.note) : head;
 }
 

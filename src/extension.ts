@@ -23,7 +23,9 @@ import {
 import { readMemory, renderMemory } from "./loader.ts";
 import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
+import { runIdeas } from "./ideas.ts";
 import { runSettings } from "./settings.ts";
+import { toolingInventory } from "./tooling.ts";
 import { listWorkerModels, UNAVAILABLE_HINT } from "./worker-models.ts";
 import { eligibleSessions, loadState, markDreamed } from "./sessions.ts";
 
@@ -57,15 +59,17 @@ function kilobytes(bytes: number): string {
 }
 
 interface DreamArgs {
-	subcommand?: "cancel" | "config";
+	subcommand?: "cancel" | "config" | "ideas";
 	model?: string;
 	thinking?: string;
 	keepDigests?: boolean;
+	/** The user's tooling as the worker sees it; filled by the command handler, which has the pi API. */
+	tooling?: string;
 }
 
 function parseDreamArgs(args: string): DreamArgs {
 	const words = args.trim().split(/\s+/).filter(Boolean);
-	if (words[0] === "cancel" || words[0] === "config") return { subcommand: words[0] };
+	if (words[0] === "cancel" || words[0] === "config" || words[0] === "ideas") return { subcommand: words[0] };
 	const flag = (name: string) => {
 		const i = words.indexOf(name);
 		return i >= 0 ? words[i + 1] : undefined;
@@ -158,7 +162,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		});
 
 		pi.registerCommand("dream", {
-			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] | cancel | config)",
+			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] [--keep-digests] | cancel | config | ideas)",
 			getArgumentCompletions: async (prefix) => dreamCompletions(prefix, models, await workerModelsFor(loadConfig(options).config.workerExtensions)),
 			handler: async (args, ctx) => {
 				const parsed = parseDreamArgs(args);
@@ -172,6 +176,12 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					});
 					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions });
 				}
+				if (parsed.subcommand === "ideas") {
+					if (!ctx.hasUI) return;
+					const cfg = await commandConfig(ctx);
+					if (cfg) await runIdeas(ctx, cfg.memoryRoot, localDate(now()));
+					return;
+				}
 				if (parsed.subcommand === "cancel") {
 					if (!running) return tell(ctx, "pi-dream: no dream is running.");
 					running.worker.cancel();
@@ -181,6 +191,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					return tell(ctx, `pi-dream: --thinking ${parsed.thinking} is not a thinking level.`, "error");
 				}
 				if (running) return tell(ctx, "pi-dream: a dream is already running; /dream cancel stops it.", "warning");
+				parsed.tooling = toolingInventory(pi.getCommands(), pi.getAllTools(), loadConfig(options).config.home);
 				await startDream(ctx, parsed);
 			},
 		});
@@ -221,7 +232,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			const session: Chosen = ctx.model ? { value: `${ctx.model.provider}/${ctx.model.id}`, source: "session" } : { source: "pi's default" };
 			const model = choose(args.model, cfg.model, session);
 			const thinking = choose(args.thinking, cfg.thinking, { source: "default" });
-			started = await dream(ctx, cfg, model, thinking, args.keepDigests === true, lock);
+			started = await dream(ctx, cfg, model, thinking, args, lock);
 		} finally {
 			if (!started) await lock();
 		}
@@ -233,9 +244,10 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		cfg: DreamConfig,
 		model: Chosen,
 		thinking: Chosen,
-		keepDigests: boolean,
+		args: DreamArgs,
 		release: () => Promise<void>,
 	): Promise<boolean> {
+		const keepDigests = args.keepDigests === true;
 		if (model.value) {
 			const workerModels = await listWorkerModels(env, cfg.workerExtensions);
 			if (workerModels && !workerModels.has(model.value)) {
@@ -254,7 +266,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				tell(ctx, "pi-dream: no new sessions to dream over.");
 				return false;
 			}
-			plan = await prepareDream(cfg, eligible, now());
+			plan = await prepareDream(cfg, eligible, now(), args.tooling ? { tooling: args.tooling } : {});
 		} catch (error) {
 			tell(ctx, `pi-dream: could not prepare the dream: ${(error as Error).message}`, "error");
 			return false;

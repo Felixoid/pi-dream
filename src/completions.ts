@@ -16,6 +16,7 @@ export interface ModelChoice {
 const SUBCOMMANDS: Completion[] = [
 	{ value: "cancel", label: "cancel", description: "stop the running dream" },
 	{ value: "config", label: "config", description: "change pi-dream settings" },
+	{ value: "ideas", label: "ideas", description: "act on approved tooling ideas" },
 ];
 const FLAGS = ["--model", "--thinking", "--keep-digests"];
 
@@ -27,7 +28,7 @@ export function dreamCompletions(text: string, models: readonly ModelChoice[], w
 	const done = head.trim().split(/\s+/).filter(Boolean);
 	const previous = done.at(-1);
 	let items: Completion[];
-	if (done[0] === "cancel" || done[0] === "config") return null;
+	if (SUBCOMMANDS.some((s) => s.value === done[0])) return null;
 	if (previous === "--model") {
 		const needle = current.toLowerCase();
 		items = models

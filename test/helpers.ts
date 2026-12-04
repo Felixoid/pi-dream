@@ -58,11 +58,14 @@ export interface FakeCtx {
 	notifications: Array<{ message: string; level: string }>;
 	dialogs: Dialog[];
 	respond: Responder[];
+	/** What extensions put in the input editor with setEditorText. */
+	editorText: string[];
 }
 
 export function fakeCtx(options: { cwd: string; sessionFile?: string; respond?: Responder[] }): FakeCtx {
 	const notifications: Array<{ message: string; level: string }> = [];
 	const dialogs: Dialog[] = [];
+	const editorText: string[] = [];
 	const respond = options.respond ?? [];
 	const answer = (dialog: Dialog) => {
 		dialogs.push(dialog);
@@ -91,9 +94,10 @@ export function fakeCtx(options: { cwd: string; sessionFile?: string; respond?: 
 			confirm: async (title: string, message: string) => answer({ method: "confirm", title, message }),
 			input: async (title: string) => answer({ method: "input", title }),
 			editor: async (title: string, prefill = "") => answer({ method: "editor", title, prefill }),
+			setEditorText: (text: string) => editorText.push(text),
 		},
 	};
-	return { ctx, notifications, dialogs, respond };
+	return { ctx, notifications, dialogs, respond, editorText };
 }
 
 export const choose = (label: string): Responder => (dialog) => {
@@ -166,7 +170,7 @@ export function writeSession(
  * writes one digest per transcript its prompt names. FAKE_PLAN's \`digest\` can skip sessions, fail
  * the batch or sleep. Each digest run is logged to fake-digests.jsonl in the run folder.
  */
-const FAKE_PRELUDE = `import { appendFileSync as fakeAppend, readFileSync as fakeRead, writeFileSync as fakeWrite } from "node:fs";
+const FAKE_PRELUDE = `import { appendFileSync as fakeAppend, existsSync as fakeExists, readFileSync as fakeRead, writeFileSync as fakeWrite } from "node:fs";
 import { join as fakeJoin } from "node:path";
 if (process.argv.includes("--list-models")) {
   console.log("provider  model  context");
@@ -240,7 +244,9 @@ export function writePlanWorker(dir: string): string {
 import { join } from "node:path";
 ${FAKE_PRELUDE}const run = process.env.PI_DREAM_RUN;
 const out = process.env.PI_DREAM_OUT;
-writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts: readdirSync(join(run, "transcripts")).sort() }));
+const contextDir = join(run, "context");
+const context = Object.fromEntries((fakeExists(contextDir) ? readdirSync(contextDir) : []).map((n) => [n, readFileSync(join(contextDir, n), "utf8")]));
+writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts: readdirSync(join(run, "transcripts")).sort(), context }));
 const plan = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8"));
 const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md")).sort();
 const text = transcripts.map((n) => readFileSync(join(run, "transcripts", n), "utf8")).join("\\n");

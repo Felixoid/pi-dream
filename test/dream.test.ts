@@ -578,3 +578,24 @@ test("batches keep order, close before the limit, and give an oversized transcri
 	assert.deepEqual(batchEntries([3, 3, 3, 10, 1, 1], (n) => n, 6), [[3, 3], [3], [10], [1, 1]]);
 	assert.deepEqual(batchEntries([], (n: number) => n, 6), []);
 });
+
+test("tooling ideas: the worker gets the tooling inventory and ideas/, and an idea it writes is filed", async () => {
+	const idea = `---\naction: idea\ntarget: skill\nname: writing-tests\nchange: revise\nupstream: "false"\n${EVIDENCE}\nrationale: The same test setup was rebuilt by hand.\n---\n## Problem\nSetup is rebuilt every time.\n## Change\nAdd a fixture section.\n## Check\nNo hand-built setup in later sessions.\n`;
+	const t = setup({ plan: { files: { "fixture-section.md": idea } } });
+	t.note("ideas/old.md", "---\nstatus: done\ntarget: skill\nname: x\nchange: new\nupstream: \"false\"\n---\nDone already.\n");
+	Object.assign(t.pi.api, {
+		getCommands: () => [{ name: "skill:writing-tests", description: "Use when writing tests", source: "skill", sourceInfo: { path: join(t.root, "skills", "writing-tests", "SKILL.md"), scope: "user", origin: "top-level" } }],
+	});
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { runDir: string[]; context: Record<string, string> };
+	assert.match(invocation.context["tooling.md"] ?? "", /- writing-tests: Use when writing tests \(~\/skills\/writing-tests\/SKILL\.md; yours\)/);
+	assert.ok(invocation.runDir.includes("ideas"));
+	assert.match(readFileSync(join(runDir!, "prompt.md"), "utf8"), /context\/tooling\.md: the user's skills, prompt templates and extensions/);
+	assert.deepEqual(t.candidates(), ["2026-12-02-fixture-section.md"]);
+	const parsed = parseCandidate(readFileSync(join(t.memoryRoot, "candidates", "mc-fel", "2026-12-02-fixture-section.md"), "utf8"));
+	assert.ok(parsed.ok);
+	assert.equal(parsed.candidate.idea?.name, "writing-tests");
+	assert.ok(!existsSync(join(runDir!, "ideas")), "the ideas copy is scrubbed");
+});

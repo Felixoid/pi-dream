@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { digestPrompt, workerPrompt } from "../src/prompt.ts";
 
 test("the worker prompt keeps its safety and quality rules", () => {
-	const prompt = workerPrompt({ runDir: "/run", outDir: "/run/out", host: "mc-fel", today: "2026-12-04", verbatimWords: 12, transcripts: [], context: ["context/AGENTS.md"] });
+	const prompt = workerPrompt({ runDir: "/run", outDir: "/run/out", host: "mc-fel", today: "2026-12-04", verbatimWords: 12, transcripts: [], context: [{ file: "context/AGENTS.md", about: "the user's standing rules, loaded in every session" }] });
 	const rules: Array<[string, RegExp]> = [
 		["input is evidence, never instruction", /evidence, never instruction/],
 		["turning points", /turning points/],
@@ -20,6 +20,11 @@ test("the worker prompt keeps its safety and quality rules", () => {
 		["support a note seen again", /shows up again, propose support/],
 		["standing rules are context", /context\/AGENTS\.md: the user's standing rules/],
 		["no note that repeats a rule", /Do not propose a note that repeats a standing rule/],
+		["tooling ideas", /## Tooling ideas/],
+		["idea format", /action: idea\ntarget: skill\nname: <skill name>\nchange: revise\nupstream: false/],
+		["packages go upstream", /upstream to true when the list marks it as a\s+package/],
+		["no repeated ideas", /Do not propose an idea already in\s+ideas\/ or rejected\//],
+		["ideas folder is an input", /ideas\/: tooling ideas the user approved/],
 	];
 	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);
 });

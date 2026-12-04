@@ -9,7 +9,8 @@ const MODELS = [
 const values = (text: string) => dreamCompletions(text, MODELS)?.map((c) => c.value) ?? null;
 
 test("an empty argument offers the subcommands and both flags", () => {
-	assert.deepEqual(values(""), ["cancel", "config", "--model ", "--thinking ", "--keep-digests "]);
+	assert.deepEqual(values(""), ["cancel", "config", "ideas", "--model ", "--thinking ", "--keep-digests "]);
+	assert.equal(values("ideas "), null);
 	assert.deepEqual(values("c"), ["cancel", "config"]);
 	assert.deepEqual(values("--"), ["--model ", "--thinking ", "--keep-digests "]);
 });
