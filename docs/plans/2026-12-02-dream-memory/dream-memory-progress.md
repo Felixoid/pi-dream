@@ -8,26 +8,26 @@ Setup: done
 
 Started: 2026-12-02T18:00:00Z
 
-Last updated: 2026-12-04T10:24:22.939Z
+Last updated: 2026-12-04T10:43:40.526Z
 
-Feature phase: implementing (7/7)
+Feature phase: reviewing
 
 ## Requirements
 | # | Done | Requirement | Per-req ceremony | Commit |
 |---|------|-------------|-----------------|--------|
-| 1 | ✅ | Config and memory layout | — | 18b2b8a |
-| 2 | ✅ | Note and candidate format | — | 3ff6918 |
-| 3 | ✅ | Load memory at session start | — | bf946df |
-| 4 | ✅ | Track dreamed sessions | — | 0dc4141 |
-| 5 | ✅ | Prepare transcripts | — | b567a4d |
-| 6 | ✅ | Dream run | ⏸ full | 6b5688b |
-| 7 | ✅ | Review all candidates | ⏸ full | 80f891e |
+| 1 | ✅ | Config and memory layout | — | f9df399 |
+| 2 | ✅ | Note and candidate format | — | 43a35ed |
+| 3 | ✅ | Load memory at session start | — | cd35f00 |
+| 4 | ✅ | Track dreamed sessions | — | 2fb2644 |
+| 5 | ✅ | Prepare transcripts | — | 96a17a6 |
+| 6 | ✅ | Dream run | ⏸ full | dea4743 d698a8b |
+| 7 | ✅ | Review all candidates | ⏸ full | cdfdc95 |
 
 ## Execution summary
 | R# | Requirement | How it was built | Deviated? | Evidence |
 |----|-------------|------------------|-----------|----------|
 | 1 | Config and memory layout | loadConfig takes pi's own agent dir (getAgentDir from the pi package) and resolves a dream dir (PI_DREAM_DIR, default `<agent dir>/dreams`) that holds config.json, state and runs, and a memory root (PI_DREAM_MEMORY, default `<dream dir>/memory`); ensureLayout creates the folder tree; session start warns once when a custom memory root's parent is missing. | Paths moved to `<agent dir>/dreams` with env overrides (see deviation record); added maxSessionsPerDream (default 20), approved at setup. | test/config.test.ts: 10 tests green, including one warning and no prompt section for a missing parent |
-| 2 | Note and candidate format | src/format.ts parses and serializes notes and candidates from YAML frontmatter (the candidate's proposed note is a second frontmatter document in its body), validates each field with an error naming it, keeps unknown note keys for round trips, reads a notes folder skipping invalid files with a warning, and normalizes SSH and HTTPS remotes to host/owner/repo. | Candidates gain an optional created field (approved at setup) and a merge action (see deviation record) | test/format.test.ts: 12 tests green, including the revise-without-target error, both remote forms giving github.com/clickhouse/clickhouse, and merge parsing |
+| 2 | Note and candidate format | src/format.ts parses and serializes notes and candidates from YAML frontmatter (the candidate's proposed note is a second frontmatter document in its body), validates each field with an error naming it, keeps unknown note keys for round trips, reads a notes folder skipping invalid files with a warning, and normalizes SSH and HTTPS remotes to host/owner/repo. | Candidates gain an optional created field (approved at setup) and a merge action (see deviation record), committed after R3 as 1aabba1 | test/format.test.ts: 12 tests green, including the revise-without-target error, both remote forms giving github.com/clickhouse/clickhouse, and merge parsing |
 | 3 | Load memory at session start | At session start src/loader.ts reads active core notes, active project notes from the folder of the cwd's normalized origin remote, and situational notes, then renders one dream_memory prompt section: core in full first, project notes in full while they fit the byte budget and as a path index after, situational notes as path and when lines. before_agent_start puts that session's snapshot into systemPromptOptions.sections, so mid-session syncs wait for the next session; all warnings go into one notification. | no | test/loader.test.ts: 8 tests green (retired excluded, remote filter, no Git, situational index, budget cut with one warning, snapshot per session); pi --mode rpc -e ./index.ts loads the extension |
 | 4 | Track dreamed sessions | src/sessions.ts walks the sessions dir for .jsonl files, leaves out the current session, and offers the ones the local state.json (in the dream dir, never synced) has no matching size and mtime for, newest first; markDreamed records size, mtime, run ID and time atomically and is the only thing that marks a session, so a failed or cancelled dream changes nothing. | State lives at <dream dir>/state.json per the R1 path change. | test/sessions.test.ts: 5 tests green, including a resumed (appended) session offered again and a corrupt state file starting empty with a warning |
 | 5 | Prepare transcripts | src/transcripts.ts turns a session into Markdown headed by date, cwd and the cwd's normalized remote, with one '### session-id entry-id role' block per user, assistant, tool call, tool result, user shell, compaction and branch-summary entry; tool calls, results and shell output are capped at toolResultCap bytes with a marker; eight secret patterns are redacted before and after the cut; createRunFolder puts runs in <dream dir>/runs and refuses one that resolves, through symlinks, inside the memory root. | no | test/transcripts.test.ts: 5 tests green (markers, truncation marker, all six required secret kinds redacted, symlinked memory root refused); real sessions of 0.6 to 6.8 MB became 74 to 638 KB with no secret pattern left |

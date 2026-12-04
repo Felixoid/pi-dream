@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { type DreamConfig, isInside } from "./config.ts";
 import { projectKey } from "./project.ts";
@@ -110,7 +110,8 @@ export async function prepareTranscript(file: string, options: { cap: number; ho
 	}
 	const header = entries.find((e) => e.type === "session") ?? {};
 	const sessionId = typeof header.id === "string" ? header.id : basename(file, ".jsonl");
-	const date = typeof header.timestamp === "string" ? header.timestamp.slice(0, 10) : "unknown";
+	const stamp = typeof header.timestamp === "string" && /^\d{4}-\d{2}-\d{2}/.test(header.timestamp) ? header.timestamp : undefined;
+	const date = (stamp ?? (await stat(file)).mtime.toISOString()).slice(0, 10);
 	const cwd = typeof header.cwd === "string" ? header.cwd : undefined;
 	const project = cwd && existsSync(cwd) ? await projectKey(cwd, options.home) : undefined;
 	const head = [`# Session ${sessionId}`, `date: ${date}`];

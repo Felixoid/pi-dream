@@ -1,5 +1,5 @@
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 export interface SessionFile {
@@ -52,7 +52,38 @@ async function walk(dir: string, found: string[]): Promise<void> {
 }
 
 /** Session files not dreamed yet, or changed since their dream, newest first; the current session is left out. */
-export async function eligibleSessions(sessionsDir: string, state: DreamState, currentFile: string | undefined): Promise<SessionFile[]> {
+const HEAD_BYTES = 16 * 1024;
+
+/** The session's display name from a session_info entry near the top of the file, if any. */
+async function sessionName(path: string): Promise<string | undefined> {
+	let handle;
+	try {
+		handle = await open(path, "r");
+		const buffer = Buffer.alloc(HEAD_BYTES);
+		const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0);
+		for (const line of buffer.subarray(0, bytesRead).toString("utf8").split("\n").slice(0, 20)) {
+			if (!line.includes('"session_info"')) continue;
+			try {
+				const entry = JSON.parse(line) as { type?: string; name?: unknown };
+				if (entry.type === "session_info" && typeof entry.name === "string") return entry.name;
+			} catch {
+				// A line cut at the read boundary.
+			}
+		}
+		return undefined;
+	} catch {
+		return undefined;
+	} finally {
+		await handle?.close();
+	}
+}
+
+export async function eligibleSessions(
+	sessionsDir: string,
+	state: DreamState,
+	currentFile: string | undefined,
+	skipNamePrefixes: string[] = [],
+): Promise<SessionFile[]> {
 	const paths: string[] = [];
 	await walk(resolve(sessionsDir), paths);
 	const current = currentFile ? resolve(currentFile) : undefined;
@@ -63,6 +94,10 @@ export async function eligibleSessions(sessionsDir: string, state: DreamState, c
 		if (!info) continue;
 		const dreamed = state.sessions[path];
 		if (dreamed && dreamed.size === info.size && dreamed.mtimeMs === info.mtimeMs) continue;
+		if (skipNamePrefixes.length > 0) {
+			const name = await sessionName(path);
+			if (name && skipNamePrefixes.some((prefix) => name.startsWith(prefix))) continue;
+		}
 		files.push({ path, size: info.size, mtimeMs: info.mtimeMs });
 	}
 	return files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));

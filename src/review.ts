@@ -1,5 +1,4 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { stringify as stringifyYaml } from "yaml";
@@ -13,6 +12,7 @@ import {
 	parseNote,
 	serializeNote,
 	sha256,
+	validNotePath,
 } from "./format.ts";
 
 export interface Pending {
@@ -80,14 +80,18 @@ interface Assessment {
 	gone: string[];
 	stale: string[];
 	conflict: boolean;
+	/** Hash of every file the candidate touches as shown to the user; undefined when it did not exist. */
+	shown: Map<string, string | undefined>;
 }
 
 async function assess(memoryRoot: string, candidate: Candidate): Promise<Assessment> {
 	const currents = new Map<string, Current>();
 	const gone: string[] = [];
 	const stale: string[] = [];
+	const shown = new Map<string, string | undefined>();
 	for (const path of requiredPaths(candidate)) {
 		const current = await readCurrent(memoryRoot, path);
+		shown.set(path, current && sha256(current.text));
 		if (!current) {
 			gone.push(path);
 			continue;
@@ -96,8 +100,14 @@ async function assess(memoryRoot: string, candidate: Candidate): Promise<Assessm
 		const expected = candidate.action === "merge" ? candidate.sources?.find((s) => s.path === path)?.sha256 : candidate.targetSha256;
 		if (expected && expected !== sha256(current.text)) stale.push(path);
 	}
-	const conflict = candidate.action === "new" && !!candidate.target && existsSync(join(memoryRoot, candidate.target));
-	return { currents, gone, stale, conflict };
+	let conflict = false;
+	const target = candidate.target;
+	if (target && !shown.has(target)) {
+		const existing = await readCurrent(memoryRoot, target);
+		shown.set(target, existing && sha256(existing.text));
+		conflict = existing !== undefined && (candidate.action === "new" || candidate.action === "merge");
+	}
+	return { currents, gone, stale, conflict, shown };
 }
 
 /** The note an approval writes at the candidate's target, built from the files as they are now. */
@@ -206,12 +216,19 @@ function slugOf(rel: string): string {
 	return basename(rel, ".md").replace(/^\d{4}-\d{2}-\d{2}-/, "");
 }
 
-type Outcome = "approved" | "rejected" | "skipped" | "stop";
+type Outcome = "approved" | "rejected" | "skipped" | "elsewhere" | "stop";
+type Applied = "done" | "elsewhere" | "kept" | "again";
 
 export interface ReviewContext {
 	ctx: ExtensionContext;
 	memoryRoot: string;
 	today: string;
+}
+
+interface Edited {
+	text: string;
+	note: Note;
+	asNew: boolean;
 }
 
 class Review {
@@ -237,6 +254,32 @@ class Review {
 		return false;
 	}
 
+	/** True when every file the candidate touches is still as the user saw it in the menu. */
+	private async unchangedSince(state: Assessment): Promise<boolean> {
+		const changed: string[] = [];
+		for (const [path, hash] of state.shown) {
+			const now = await readFile(this.path(path), "utf8").catch(() => undefined);
+			if ((now === undefined ? undefined : sha256(now)) !== hash) changed.push(path);
+		}
+		if (changed.length === 0) return true;
+		this.notify(`pi-dream: ${changed.join(", ")} changed while you were reviewing; showing the candidate again.`, "warning");
+		return false;
+	}
+
+	private async removeCandidate(p: Pending): Promise<void> {
+		try {
+			await unlink(this.path(p.rel));
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			this.notify(`pi-dream: applied, but could not delete ${p.rel} (${(error as Error).message}); delete it by hand so it is not offered again.`, "error");
+		}
+	}
+
+	private async confirmStale(state: Assessment): Promise<boolean> {
+		if (state.stale.length === 0) return true;
+		return this.r.ctx.ui.confirm("Approve a stale candidate?", `${state.stale.join(", ")} changed since the dream read it. Approve anyway?`);
+	}
+
 	async one(p: Pending, index: number, total: number): Promise<Outcome> {
 		const c = p.candidate;
 		for (;;) {
@@ -248,34 +291,33 @@ class Review {
 			if (choice === undefined) return "stop";
 			if (choice === "Skip") return "skipped";
 			if (choice === "Reject") {
-				if (await this.reject(p)) return "rejected";
-				continue;
+				const rejected = await this.reject(p);
+				if (rejected === "back") continue;
+				return rejected;
 			}
-			if (choice === "Approve") {
-				if (state.stale.length > 0) {
-					const sure = await this.r.ctx.ui.confirm("Approve a stale candidate?", `${state.stale.join(", ")} changed since the dream read it. Approve anyway?`);
-					if (!sure) continue;
+			let edited: Edited | undefined;
+			if (choice !== "Approve") {
+				const prefill = serializeNote(result ?? fallbackNote(c, this.r.today));
+				const text = await this.r.ctx.ui.editor(blocked ? "Edit, then save to write it as a new note" : "Edit, then save to approve", prefill);
+				if (text === undefined) continue;
+				const parsed = parseNote(text);
+				if (!parsed.ok) {
+					this.notify(`pi-dream: the edited note is invalid (${parsed.error}); nothing written.`, "error");
+					continue;
 				}
-				if (await this.apply(p, undefined)) return "approved";
-				return "skipped";
+				edited = { text, note: parsed.note, asNew: blocked };
 			}
-			const prefill = serializeNote(result ?? fallbackNote(c, this.r.today));
-			const edited = await this.r.ctx.ui.editor(blocked ? "Edit, then save to write it as a new note" : "Edit, then save to approve", prefill);
-			if (edited === undefined) continue;
-			const parsed = parseNote(edited);
-			if (!parsed.ok) {
-				this.notify(`pi-dream: the edited note is invalid (${parsed.error}); nothing written.`, "error");
-				continue;
-			}
-			if (await this.apply(p, { text: edited, note: parsed.note, asNew: blocked })) return "approved";
-			return "skipped";
+			if (!edited?.asNew && !(await this.confirmStale(state))) continue;
+			const applied = await this.apply(p, edited, state);
+			if (applied === "again") continue;
+			return applied === "done" ? "approved" : applied === "elsewhere" ? "elsewhere" : "skipped";
 		}
 	}
 
-	private async reject(p: Pending): Promise<boolean> {
+	private async reject(p: Pending): Promise<"rejected" | "elsewhere" | "back"> {
 		const reason = (await this.r.ctx.ui.input("Why reject this candidate? (one line)"))?.trim();
-		if (!reason) return false;
-		if (!(await this.stillPending(p))) return true;
+		if (!reason) return "back";
+		if (!(await this.stillPending(p))) return "elsewhere";
 		const c = p.candidate;
 		const head: Record<string, unknown> = { action: c.action };
 		if (c.target) head.target = c.target;
@@ -285,59 +327,55 @@ class Review {
 		if (c.note) body.push("", "Proposed note:", ...(c.note.when ? [`when: ${c.note.when}`] : []), c.note.body.trim());
 		const text = `---\n${stringifyYaml(head, { lineWidth: 0 }).trimEnd()}\n---\n${body.join("\n")}\n`;
 		await writeUnique(this.path("rejected"), `${this.r.today}-${slugOf(p.rel)}`, text);
-		await unlink(this.path(p.rel)).catch(() => undefined);
-		return true;
+		await this.removeCandidate(p);
+		return "rejected";
 	}
 
-	/** Applies the candidate, or the user's edited note; returns false when nothing was written. */
-	private async apply(p: Pending, edited: { text: string; note: Note; asNew: boolean } | undefined): Promise<boolean> {
-		if (!(await this.stillPending(p))) return false;
+	private refuse(message: string): Applied {
+		this.notify(`pi-dream: ${message}; nothing written.`, "error");
+		return "kept";
+	}
+
+	/** Applies the candidate, or the user's edited note, after rereading the candidate and every file it touches. */
+	private async apply(p: Pending, edited: Edited | undefined, shown: Assessment): Promise<Applied> {
+		if (!(await this.stillPending(p))) return "elsewhere";
+		if (!(await this.unchangedSince(shown))) return "again";
 		const c = p.candidate;
-		if (edited?.asNew || c.action === "new") {
-			const note = edited?.note ?? resultNote(c, new Map(), this.r.today)!;
+		if (edited?.asNew) {
 			const slug = basename(c.target ?? slugOf(p.rel), ".md");
-			const target = notePath(note, slug);
-			const text = edited?.text ?? serializeNote(note);
-			if (edited) {
-				const name = await writeUnique(this.path(dirname(target)), slug, text);
-				this.notify(`pi-dream: wrote ${dirname(target)}/${name}`);
-			} else {
-				try {
-					await mkdir(dirname(this.path(target)), { recursive: true });
-					await writeFile(this.path(target), text, { flag: "wx" });
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-					this.notify(`pi-dream: ${target} already exists; candidate left for review.`, "warning");
-					return false;
-				}
-			}
-			await unlink(this.path(p.rel)).catch(() => undefined);
-			return true;
+			const target = notePath(edited.note, slug);
+			if (!validNotePath(target)) return this.refuse(`${target} is not a note path under notes/`);
+			const name = await writeUnique(this.path(dirname(target)), slug, edited.text);
+			this.notify(`pi-dream: wrote ${dirname(target)}/${name}`);
+			await this.removeCandidate(p);
+			return "done";
 		}
+		const target = c.target!;
 		const state = await assess(this.r.memoryRoot, c);
-		if (state.gone.length > 0) {
-			this.notify(`pi-dream: ${state.gone.join(", ")} no longer exists; candidate left for review.`, "warning");
-			return false;
-		}
 		const note = edited?.note ?? resultNote(c, state.currents, this.r.today);
-		if (!note) {
-			this.notify(`pi-dream: ${c.target} is not a valid note; candidate left for review.`, "warning");
-			return false;
+		if (!note) return this.refuse(`${target} is not a valid note`);
+		if (notePath(note, basename(target, ".md")) !== target) return this.refuse(`the note's kind or project does not match ${target}`);
+		const text = edited?.text ?? serializeNote(note);
+		if (c.action === "new") {
+			try {
+				await mkdir(dirname(this.path(target)), { recursive: true });
+				await writeFile(this.path(target), text, { flag: "wx" });
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+				return "again";
+			}
+		} else {
+			await writeAtomic(this.path(target), text);
 		}
-		if (notePath(note, basename(c.target!, ".md")) !== c.target) {
-			this.notify("pi-dream: the edit changed the note's kind or project, which would move it; nothing written.", "error");
-			return false;
-		}
-		await writeAtomic(this.path(c.target!), edited?.text ?? serializeNote(note));
 		if (c.action === "merge") {
 			for (const source of c.sources ?? []) {
-				if (source.path === c.target) continue;
+				if (source.path === target) continue;
 				const current = state.currents.get(source.path)?.note;
 				if (current) await writeAtomic(this.path(source.path), serializeNote({ ...current, status: "retired", updated: this.r.today }));
 			}
 		}
-		await unlink(this.path(p.rel)).catch(() => undefined);
-		return true;
+		await this.removeCandidate(p);
+		return "done";
 	}
 }
 
@@ -349,7 +387,7 @@ export async function runReview(r: ReviewContext): Promise<void> {
 		return;
 	}
 	const review = new Review(r);
-	const counts = { approved: 0, rejected: 0, skipped: 0 };
+	const counts = { approved: 0, rejected: 0, skipped: 0, elsewhere: 0 };
 	let index = 0;
 	for (const p of pending) {
 		index++;
@@ -357,6 +395,7 @@ export async function runReview(r: ReviewContext): Promise<void> {
 		if (outcome === "stop") break;
 		counts[outcome]++;
 	}
-	const left = pending.length - counts.approved - counts.rejected;
-	r.ctx.ui.notify(`pi-dream review: approved ${counts.approved}, rejected ${counts.rejected}, ${left} left for later.`);
+	const left = pending.length - counts.approved - counts.rejected - counts.elsewhere;
+	const elsewhere = counts.elsewhere > 0 ? `, ${counts.elsewhere} already handled elsewhere` : "";
+	r.ctx.ui.notify(`pi-dream review: approved ${counts.approved}, rejected ${counts.rejected}${elsewhere}, ${left} left for later.`);
 }

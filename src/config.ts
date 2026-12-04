@@ -18,6 +18,8 @@ export interface DreamConfig {
 	maxSessionsPerDream: number;
 	/** Total transcript bytes one dream may read; the newest session always fits. */
 	maxDreamBytes: number;
+	/** Sessions whose name starts with one of these are subagent children with their own prompts, and are not dreamed. */
+	skipSessionNamePrefixes: string[];
 }
 
 export interface Environment {
@@ -80,7 +82,13 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 		toolResultCap: 2 * 1024,
 		maxSessionsPerDream: 20,
 		maxDreamBytes: 1.5 * 1024 * 1024,
+		skipSessionNamePrefixes: ["agent_team "],
 	};
+	if (raw.skipSessionNamePrefixes !== undefined) {
+		const value = raw.skipSessionNamePrefixes;
+		if (Array.isArray(value) && value.every((v) => typeof v === "string")) config.skipSessionNamePrefixes = value;
+		else warnings.push(`${file}: skipSessionNamePrefixes must be a list of strings, using the default`);
+	}
 	for (const key of NUMERIC_KEYS) {
 		const value = raw[key];
 		if (value === undefined) continue;

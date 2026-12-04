@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type DreamConfig, ensureLayout, loadConfig, memoryRootUsable } from "./config.ts";
-import { type DreamPlan, discardRun, fileCandidates, localDate, prepareDream, startWorker, type Worker, writeRunManifest } from "./dream.ts";
+import { type DreamPlan, discardRun, FilingError, fileCandidates, localDate, prepareDream, startWorker, type Worker, writeRunManifest } from "./dream.ts";
 import { readMemory, renderMemory } from "./loader.ts";
 import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
@@ -140,9 +140,14 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		const stateFile = join(cfg.dreamDir, "state.json");
 		const { state, warning } = await loadState(stateFile);
 		if (warning) tell(ctx, `pi-dream: ${warning}`, "warning");
-		const eligible = await eligibleSessions(cfg.sessionsDir, state, ctx.sessionManager.getSessionFile());
-		if (eligible.length === 0) return tell(ctx, "pi-dream: no new sessions to dream over.");
-		const plan = await prepareDream(cfg, eligible, now());
+		let plan: DreamPlan;
+		try {
+			const eligible = await eligibleSessions(cfg.sessionsDir, state, ctx.sessionManager.getSessionFile(), cfg.skipSessionNamePrefixes);
+			if (eligible.length === 0) return tell(ctx, "pi-dream: no new sessions to dream over.");
+			plan = await prepareDream(cfg, eligible, now());
+		} catch (error) {
+			return tell(ctx, `pi-dream: could not prepare the dream: ${(error as Error).message}`, "error");
+		}
 		const ok = ctx.hasUI && (await ctx.ui.confirm("Start a dream?", preview(plan, cfg, model)));
 		if (!ok) {
 			await discardRun(plan);
@@ -173,7 +178,12 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				lines.push(`Run folder: ${plan.dir}`);
 				tell(ctx, lines.join("\n"), filing.dropped.length > 0 ? "warning" : "info");
 			})
-			.catch((error: unknown) => tell(ctx, `pi-dream: the dream failed: ${(error as Error).message}. Run folder: ${plan.dir}`, "error"))
+			.catch(async (error: unknown) => {
+				const filed = error instanceof FilingError ? error.partial.filed : [];
+				await writeRunManifest(plan, { status: "failed", error: (error as Error).message, filed }).catch(() => undefined);
+				const partly = filed.length > 0 ? ` ${filed.length} candidate(s) were filed before it stopped: ${filed.join(", ")}.` : "";
+				tell(ctx, `pi-dream: the dream failed: ${(error as Error).message}.${partly} Run folder: ${plan.dir}`, "error");
+			})
 			.finally(() => {
 				running = undefined;
 				try {

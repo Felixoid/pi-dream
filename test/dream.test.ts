@@ -248,3 +248,22 @@ test("one dream takes at most maxSessionsPerDream sessions and maxDreamBytes of 
 	const [smallRun] = small.runDirs();
 	assert.deepEqual(readdirSync(join(smallRun!, "transcripts")), ["5e550000-0000-0000-0000-000000000003.md"], "the newest one always fits");
 });
+
+test("fix H: a dream that cannot be prepared says why instead of failing silently", async () => {
+	const t = setup();
+	const agentDreams = join(t.agentDir, "dreams");
+	const pi = fakePi();
+	createDreamExtension({ agentDir: t.agentDir, home: t.root, hostname: "mc-fel", env: { PI_DREAM_MEMORY: agentDreams }, now: NOW }).extension(pi.api);
+	const session = fakeCtx({ cwd: t.root });
+	await pi.command("dream", "", session.ctx);
+	assert.match(session.notifications.map((n) => n.message).join("\n"), /could not prepare the dream: .*memory root/);
+});
+
+test("subagent child sessions are not dreamed", async () => {
+	const t = setup({ sessions: 1 });
+	writeFileSync(join(t.agentDir, "sessions", "--w--", "child.jsonl"), `{"type":"session","id":"c","timestamp":"2026-12-02T10:00:00.000Z","cwd":"/"}\n{"type":"session_info","id":"i","parentId":null,"name":"agent_team r9/x"}\n{"type":"message","id":"m","parentId":"i","message":{"role":"user","content":"x"}}\n`);
+	await t.start();
+	await t.run("", [() => false]);
+	const dialog = t.session.dialogs[0];
+	assert.match(dialog && "message" in dialog ? dialog.message : "", /^1 new session /);
+});

@@ -40,5 +40,5 @@ export async function projectKey(cwd: string, home: string): Promise<string | un
 	const rel = relative(resolve(home), resolve(cwd));
 	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return undefined;
 	const top = rel.split(sep)[0]!;
-	return top.startsWith(".") && top !== "." && top !== ".." ? `home/${top}` : undefined;
+	return top.startsWith(".") && top !== "." && top !== ".." ? `home/${top.toLowerCase()}` : undefined;
 }

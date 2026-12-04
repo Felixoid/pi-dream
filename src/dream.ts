@@ -176,6 +176,16 @@ export interface FilingResult {
 	dropped: Dropped[];
 }
 
+/** Filing stopped partway; `partial` lists what reached the synced folder before it did. */
+export class FilingError extends Error {
+	readonly partial: FilingResult;
+
+	constructor(message: string, partial: FilingResult) {
+		super(message);
+		this.partial = partial;
+	}
+}
+
 function words(text: string): string[] {
 	return text.toLowerCase().match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) ?? [];
 }
@@ -356,14 +366,25 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 	const result: FilingResult = { filed: [], dropped: [] };
 	for (const name of names) {
 		const slug = fileSlug(name);
-		const outcome = await validate(await readFile(join(plan.outDir, name), "utf8"), slug, ctx);
+		const raw = await readFile(join(plan.outDir, name), "utf8").catch((error: Error) => error);
+		const outcome = raw instanceof Error ? `could not be read: ${raw.message}` : await validate(raw, slug, ctx);
 		if (typeof outcome === "string") {
 			result.dropped.push({ file: name, reason: outcome });
 			continue;
 		}
 		outcome.created = now.toISOString();
-		const filed = await writeUnique(dir, `${ctx.today}-${slug}`, serializeCandidate(outcome));
-		result.filed.push(`candidates/${config.host}/${filed}`);
+		const text = serializeCandidate(outcome);
+		const check = parseCandidate(text);
+		if (!check.ok) {
+			result.dropped.push({ file: name, reason: `invalid after filling in known fields: ${check.error}` });
+			continue;
+		}
+		try {
+			const filed = await writeUnique(dir, `${ctx.today}-${slug}`, text);
+			result.filed.push(`candidates/${config.host}/${filed}`);
+		} catch (error) {
+			throw new FilingError((error as Error).message, result);
+		}
 	}
 	return result;
 }

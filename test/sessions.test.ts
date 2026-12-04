@@ -77,3 +77,15 @@ test("a missing sessions folder gives no sessions, and a corrupt state file star
 	assert.match(warning ?? "", /state\.json/);
 	assert.deepEqual(await eligibleSessions(join(t.root, "nowhere"), state, undefined), []);
 });
+
+test("subagent child sessions, named by a skipped prefix, are not offered", async () => {
+	const t = setup();
+	const own = t.session("--a--/own.jsonl", 300);
+	const child = t.session("--a--/child.jsonl", 200);
+	writeFileSync(child, `{"type":"session","id":"c"}\n{"type":"session_info","id":"i","parentId":null,"name":"agent_team r1/spec-review inline:spec-review"}\n`);
+	const named = t.session("--a--/named.jsonl", 100);
+	writeFileSync(named, `{"type":"session","id":"n"}\n{"type":"session_info","id":"i","parentId":null,"name":"Refactor auth"}\n`);
+	const { state } = await loadState(t.stateFile);
+	const files = (await eligibleSessions(t.sessionsDir, state, undefined, ["agent_team "])).map((f) => f.path).sort();
+	assert.deepEqual(files, [named, own].sort());
+});

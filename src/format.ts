@@ -110,8 +110,9 @@ export function parseNote(text: string): Parsed<"note", Note> {
 	if (!NOTE_STATUSES.includes(status as NoteStatus)) return { ok: false, error: `status: expected active or retired, got ${String(status)}` };
 	const projectRaw = asString(data.project);
 	if (kind === "project" && !projectRaw) return { ok: false, error: "project: required for project notes" };
+	if (projectRaw && !validProjectKey(normalizeRemote(projectRaw))) return { ok: false, error: `project: ${projectRaw} is not a valid project key` };
 	const when = asString(data.when);
-	if (kind === "situational" && !when) return { ok: false, error: "when: required for situational notes" };
+	if ((kind === "situational" || kind === "project") && !when) return { ok: false, error: `when: required for ${String(kind)} notes` };
 	const seen = stringList(data.seen, "seen");
 	if (typeof seen === "string") return { ok: false, error: seen };
 	const note: Note = { kind: kind as NoteKind, status: status as NoteStatus, seen, extra: {}, body };
@@ -132,6 +133,11 @@ export function serializeNote(note: Note): string {
 	if (note.updated) data.updated = note.updated;
 	Object.assign(data, note.extra);
 	return `---\n${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n---\n${note.body}`;
+}
+
+/** Project keys become folders under notes/project/, so every segment must be a plain name. */
+export function validProjectKey(key: string): boolean {
+	return !key.includes("\\") && key.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 /** Note paths are relative to the memory root and must stay inside `notes/`. */

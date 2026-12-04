@@ -56,3 +56,9 @@ test("a repository with no commits and no remote has no key, unless it sits in a
 	assert.equal(await projectKey(gitRepo(join(home, "empty")), home), undefined);
 	assert.equal(await projectKey(gitRepo(join(home, ".dotfiles")), home), "home/.dotfiles");
 });
+
+test("fix E: a dot folder key is lowercase, like every note's project", async () => {
+	const home = tempRoot();
+	mkdirSync(join(home, ".MyApp", "x"), { recursive: true });
+	assert.equal(await projectKey(join(home, ".MyApp", "x"), home), "home/.myapp");
+});

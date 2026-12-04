@@ -186,3 +186,14 @@ test("long frontmatter lines are written on one line", () => {
 	assert.ok(text.includes(`  - "mc-fel 2026-12-02 s1 e1: ${paraphrase}"`) || text.includes(`  - mc-fel 2026-12-02 s1 e1: ${paraphrase}\n`), text);
 	assert.ok(text.includes(`when: ${paraphrase}\n`), text);
 });
+
+test("fix D and J: a project key must be plain path segments, and project notes need a when line", () => {
+	for (const project of ["../../x", "github.com//x", "a/./b", "a\\b"]) {
+		const result = parseNote(`---\nkind: project\nproject: '${project}'\nwhen: w\n---\nx\n`);
+		assert.ok(!result.ok, project);
+		assert.match(result.error, /project/);
+	}
+	const noWhen = parseNote("---\nkind: project\nproject: github.com/a/b\n---\nx\n");
+	assert.ok(!noWhen.ok);
+	assert.match(noWhen.error, /when: required for project notes/);
+});

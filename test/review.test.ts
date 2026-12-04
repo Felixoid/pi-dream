@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
 import { type Candidate, type Note, parseNote, serializeCandidate, serializeNote, sha256 } from "../src/format.ts";
@@ -237,4 +237,86 @@ test("dismissing the menu ends the review and leaves the rest pending", async ()
 	assert.equal(selects(s.dialogs).length, 1);
 	assert.ok(t.exists("candidates/mc-fel/2026-12-01-a.md"));
 	assert.ok(t.exists("candidates/mc-fel/2026-12-02-b.md"));
+});
+
+test("fix A: editing a stale candidate also needs the second confirmation", async () => {
+	const t = setup();
+	const current = t.write("notes/core/x.md", serializeNote(note("Changed elsewhere.")));
+	t.candidate("mc-fel", "2026-12-02-x.md", { action: "revise", target: "notes/core/x.md", targetSha256: "0".repeat(64), rationale: "r", note: note("Revised.") });
+	const s = await t.review([choose("Edit"), (d) => (d as { prefill: string }).prefill, () => false, choose("Skip")]);
+	assert.deepEqual(s.dialogs.map((d) => d.method), ["select", "editor", "confirm", "select"]);
+	assert.equal(t.read("notes/core/x.md"), current);
+});
+
+test("fix B: a target that changes while the menu is open is not overwritten; the candidate is shown again", async () => {
+	const t = setup();
+	const before = t.write("notes/core/x.md", serializeNote(note("Before.")));
+	t.candidate("mc-fel", "2026-12-02-x.md", { action: "revise", target: "notes/core/x.md", targetSha256: sha256(before), rationale: "r", note: note("Revised.") });
+	const changed = serializeNote(note("Another host changed it."));
+	const s = await t.review([
+		(d) => {
+			t.write("notes/core/x.md", changed);
+			return (d as { options: string[] }).options.find((o) => o.startsWith("Approve"));
+		},
+		choose("Skip"),
+	]);
+	assert.equal(t.read("notes/core/x.md"), changed);
+	assert.equal(selects(s.dialogs).length, 2);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /changed while you were reviewing/);
+	assert.ok(t.exists("candidates/mc-fel/2026-12-02-x.md"));
+});
+
+test("fix C: a merge into a new path that is taken by now is a conflict, not an overwrite", async () => {
+	const t = setup();
+	const a = t.write("notes/core/a.md", serializeNote(note("A.")));
+	const b = t.write("notes/core/b.md", serializeNote(note("B.")));
+	const taken = t.write("notes/core/ab.md", serializeNote(note("Someone else's note.")));
+	t.candidate("mc-fel", "2026-12-02-ab.md", {
+		action: "merge",
+		target: "notes/core/ab.md",
+		sources: [{ path: "notes/core/a.md", sha256: sha256(a) }, { path: "notes/core/b.md", sha256: sha256(b) }],
+		rationale: "r",
+		note: note("Merged."),
+	});
+	const s = await t.review([choose("Skip")]);
+	assert.deepEqual(selects(s.dialogs)[0]!.options.map((o) => o.split(" ")[0]), ["Reject", "Edit", "Skip"]);
+	assert.match(selects(s.dialogs)[0]!.title, /conflict: notes\/core\/ab\.md already exists/);
+	assert.equal(t.read("notes/core/ab.md"), taken);
+});
+
+test("fix D: a candidate whose note escapes notes/ through its project is refused", async () => {
+	const t = setup();
+	t.write("candidates/mc-fel/2026-12-02-evil.md", `---\naction: new\ntarget: notes/core/evil.md\nevidence:\n  - "mc-fel 2026-12-01 s-1 e-1: x"\nrationale: r\n---\n---\nkind: project\nproject: ../../../outside\nwhen: w\n---\nEvil.\n`);
+	const s = await t.review([]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /evil\.md: skipped, .*project/);
+	assert.ok(!existsSync(join(t.root, "outside")));
+});
+
+test("fix G: candidates another host handled are counted as handled elsewhere", async () => {
+	const t = setup();
+	t.candidate("mc-fel", "2026-12-02-race.md", { action: "new", target: "notes/core/race.md", rationale: "r", note: note("Race.") });
+	const s = await t.review([
+		(d) => {
+			unlinkSync(join(t.memoryRoot, "candidates/mc-fel/2026-12-02-race.md"));
+			return (d as { options: string[] }).options.find((o) => o.startsWith("Reject"));
+		},
+		() => "a reason",
+	]);
+	const summary = s.notifications.at(-1)!.message;
+	assert.match(summary, /rejected 0, 1 already handled elsewhere, 0 left for later/);
+	assert.deepEqual(readdirSync(join(t.memoryRoot, "rejected")), []);
+});
+
+test("fix I: a candidate that cannot be deleted after applying is reported", async () => {
+	const t = setup();
+	t.candidate("mc-fel", "2026-12-02-stuck.md", { action: "new", target: "notes/core/stuck.md", rationale: "r", note: note("Stuck.") });
+	const dir = join(t.memoryRoot, "candidates", "mc-fel");
+	chmodSync(dir, 0o555);
+	try {
+		const s = await t.review([choose("Approve")]);
+		assert.ok(t.exists("notes/core/stuck.md"));
+		assert.match(s.notifications.map((n) => n.message).join("\n"), /could not delete candidates\/mc-fel\/2026-12-02-stuck\.md/);
+	} finally {
+		chmodSync(dir, 0o755);
+	}
 });

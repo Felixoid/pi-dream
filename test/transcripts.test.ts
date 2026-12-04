@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { createRunFolder, findSecret, prepareTranscript, redact } from "../src/transcripts.ts";
@@ -110,4 +110,14 @@ test("a run folder lives in the dream dir and never under the memory root", asyn
 	symlinkSync(join(agentDir, "dreams"), join(root, "elsewhere", "link"));
 	const viaSymlink = loadConfig({ home: root, agentDir, env: { PI_DREAM_MEMORY: join(root, "elsewhere", "link") } }).config;
 	await assert.rejects(createRunFolder(viaSymlink, new Date()), /memory root/);
+});
+
+test("fix F: a session header without a timestamp takes the file's date", async () => {
+	const root = tempRoot();
+	const file = join(root, "s.jsonl");
+	writeFileSync(file, `{"type":"session","id":"${SID}","cwd":"${root}"}\n{"type":"message","id":"e1","message":{"role":"user","content":"hi"}}\n`);
+	const when = new Date("2026-11-20T10:00:00Z");
+	utimesSync(file, when, when);
+	const t = await prepareTranscript(file, { cap: 2048, home: root });
+	assert.equal(t.date, "2026-11-20");
 });
