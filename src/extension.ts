@@ -161,6 +161,15 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			await running.finished;
 		});
 
+		/** Extensions on this host, including hook-only ones that register no command or tool. */
+		const findExtensions = (cwd: string) =>
+			discoverExtensions({
+				agentDir: resolveDirs(options).agentDir,
+				cwd,
+				settingsExtensions: extensionSettings(pi),
+				sourcePaths: [...pi.getCommands(), ...pi.getAllTools()].map((item) => item.sourceInfo.path),
+			});
+
 		pi.registerCommand("dream", {
 			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] [--keep-digests] | cancel | config | ideas)",
 			getArgumentCompletions: async (prefix) => dreamCompletions(prefix, models, await workerModelsFor(loadConfig(options).config.workerExtensions)),
@@ -168,12 +177,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				const parsed = parseDreamArgs(args);
 				if (parsed.subcommand === "config") {
 					if (!ctx.hasUI) return;
-					const extensions = await discoverExtensions({
-						agentDir: resolveDirs(options).agentDir,
-						cwd: ctx.cwd,
-						settingsExtensions: extensionSettings(pi),
-						sourcePaths: [...pi.getCommands(), ...pi.getAllTools()].map((item) => item.sourceInfo.path),
-					});
+					const extensions = await findExtensions(ctx.cwd);
 					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions });
 				}
 				if (parsed.subcommand === "ideas") {
@@ -191,7 +195,8 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					return tell(ctx, `pi-dream: --thinking ${parsed.thinking} is not a thinking level.`, "error");
 				}
 				if (running) return tell(ctx, "pi-dream: a dream is already running; /dream cancel stops it.", "warning");
-				parsed.tooling = toolingInventory(pi.getCommands(), pi.getAllTools(), loadConfig(options).config.home);
+				const found = await findExtensions(ctx.cwd);
+				parsed.tooling = toolingInventory(pi.getCommands(), pi.getAllTools(), loadConfig(options).config.home, { extensions: found, cwd: ctx.cwd });
 				await startDream(ctx, parsed);
 			},
 		});

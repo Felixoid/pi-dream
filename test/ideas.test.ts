@@ -157,3 +157,15 @@ test("a local idea's work prompt asks for a plan first", async () => {
 	assert.match(s.editorText[0]!, /Plan the change first and wait for my approval before editing files\./);
 	assert.ok(existsSync(join(t.memoryRoot, "ideas", "local.md")));
 });
+
+test("the inventory adds discovered hook-only extensions, without repeating ones that registered something", () => {
+	const text = toolingInventory(
+		[{ name: "dream", description: "Dream", source: "extension", sourceInfo: { path: "/Users/u/pi-dream/src/extension.ts", scope: "user", origin: "top-level" } }],
+		[],
+		"/Users/u",
+		{ extensions: ["/Users/u/.pi/agent/extensions/git-root-protection.ts", "/Users/u/pi-dream", "/repo/.pi/extensions/local.ts"], cwd: "/repo" },
+	);
+	assert.match(text, /- ~\/\.pi\/agent\/extensions\/git-root-protection\.ts \(yours\)\n {2}- hooks only: registers no command or tool/);
+	assert.match(text, /- \/repo\/\.pi\/extensions\/local\.ts \(project\)/);
+	assert.doesNotMatch(text, /- ~\/pi-dream \(/);
+});
