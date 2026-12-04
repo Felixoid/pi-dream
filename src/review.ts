@@ -1,17 +1,21 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { stringify as stringifyYaml } from "yaml";
+import { type NoteText, readNoteFile, writeAtomic, writeUnique } from "./files.ts";
 import {
 	type Candidate,
 	formatEvidence,
 	type Note,
-	type NoteKind,
 	notePath,
 	parseCandidate,
 	parseNote,
+	pathKind,
+	seenLine,
 	serializeNote,
+	serializeRejected,
 	sha256,
+	stripDatePrefix,
+	unionLines,
 	validNotePath,
 } from "./format.ts";
 
@@ -48,24 +52,14 @@ export async function listPending(memoryRoot: string): Promise<{ pending: Pendin
 	return { pending, warnings };
 }
 
-interface Current {
-	text: string;
-	note?: Note;
-}
+type Current = NoteText;
 
-async function readCurrent(memoryRoot: string, path: string): Promise<Current | undefined> {
-	const text = await readFile(join(memoryRoot, path), "utf8").catch(() => undefined);
-	if (text === undefined) return undefined;
-	const parsed = parseNote(text);
-	return parsed.ok ? { text, note: parsed.note } : { text };
-}
-
-function union(...lists: string[][]): string[] {
-	return [...new Set(lists.flat())];
+function readCurrent(memoryRoot: string, path: string): Promise<Current | undefined> {
+	return readNoteFile(join(memoryRoot, path));
 }
 
 function evidenceSeen(candidate: Candidate): string[] {
-	return union(candidate.evidence.map((e) => `${e.host} ${e.date} ${e.session}`));
+	return unionLines(candidate.evidence.map(seenLine));
 }
 
 /** The paths that must exist for the candidate to apply as proposed. */
@@ -118,31 +112,29 @@ function resultNote(candidate: Candidate, currents: Map<string, Current>, today:
 		case "new":
 			return candidate.note && { ...copy(candidate.note), updated: today };
 		case "support":
-			return current && { ...copy(current), seen: union(current.seen, evidenceSeen(candidate)), updated: today };
+			return current && { ...copy(current), seen: unionLines(current.seen, evidenceSeen(candidate)), updated: today };
 		case "retire":
 			return current && { ...copy(current), status: "retired", updated: today };
 		case "revise":
-			return candidate.note && { ...copy(candidate.note), seen: union(candidate.note.seen, current?.seen ?? []), updated: today };
+			return candidate.note && { ...copy(candidate.note), seen: unionLines(candidate.note.seen, current?.seen ?? []), updated: today };
 		case "merge": {
 			if (!candidate.note) return undefined;
 			const sourceSeen = (candidate.sources ?? []).map((s) => currents.get(s.path)?.note?.seen ?? []);
-			return { ...copy(candidate.note), seen: union(candidate.note.seen, ...sourceSeen), updated: today };
+			return { ...copy(candidate.note), seen: unionLines(candidate.note.seen, ...sourceSeen), updated: today };
 		}
 	}
 }
 
-function kindFromPath(path: string): NoteKind {
-	const folder = path.split("/")[1];
-	return folder === "situational" || folder === "project" ? folder : "core";
-}
+/** Prefilled for a hand-written note whose kind needs a when line; the user replaces it in the editor. */
+const WHEN_PLACEHOLDER = "when this applies";
 
 /** What the editor starts with when the candidate cannot apply as proposed. */
 function fallbackNote(candidate: Candidate, today: string): Note {
-	if (candidate.note) return { ...candidate.note, seen: union(candidate.note.seen, evidenceSeen(candidate)), updated: today };
-	const kind = kindFromPath(candidate.target ?? "notes/core/x.md");
+	if (candidate.note) return { ...candidate.note, seen: unionLines(candidate.note.seen, evidenceSeen(candidate)), updated: today };
+	const { kind, project } = candidate.target ? pathKind(candidate.target) : { kind: "core" as const, project: undefined };
 	const note: Note = { kind, status: "active", seen: evidenceSeen(candidate), updated: today, extra: {}, body: `${candidate.rationale}\n` };
-	if (kind !== "core") note.when = "when this applies";
-	if (kind === "project") note.project = candidate.target?.split("/").slice(2, -1).join("/") ?? "";
+	if (kind !== "core") note.when = WHEN_PLACEHOLDER;
+	if (project) note.project = project;
 	return note;
 }
 
@@ -192,28 +184,8 @@ function describe(p: Pending, index: number, total: number, state: Assessment, r
 	return head.join("\n");
 }
 
-async function writeAtomic(file: string, text: string): Promise<void> {
-	await mkdir(dirname(file), { recursive: true });
-	const temp = join(dirname(file), `.${basename(file)}.${process.pid}.tmp`);
-	await writeFile(temp, text);
-	await rename(temp, file);
-}
-
-async function writeUnique(dir: string, base: string, text: string): Promise<string> {
-	await mkdir(dir, { recursive: true });
-	for (let n = 1; ; n++) {
-		const name = n === 1 ? `${base}.md` : `${base}-${n}.md`;
-		try {
-			await writeFile(join(dir, name), text, { flag: "wx" });
-			return name;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-		}
-	}
-}
-
 function slugOf(rel: string): string {
-	return basename(rel, ".md").replace(/^\d{4}-\d{2}-\d{2}-/, "");
+	return stripDatePrefix(basename(rel));
 }
 
 type Outcome = "approved" | "rejected" | "skipped" | "elsewhere" | "stop";
@@ -318,14 +290,7 @@ class Review {
 		const reason = (await this.r.ctx.ui.input("Why reject this candidate? (one line)"))?.trim();
 		if (!reason) return "back";
 		if (!(await this.stillPending(p))) return "elsewhere";
-		const c = p.candidate;
-		const head: Record<string, unknown> = { action: c.action };
-		if (c.target) head.target = c.target;
-		if (c.sources) head.sources = c.sources.map((s) => s.path);
-		Object.assign(head, { from: p.host, rejected: this.r.today, reason });
-		const body = [`Rationale: ${c.rationale}`];
-		if (c.note) body.push("", "Proposed note:", ...(c.note.when ? [`when: ${c.note.when}`] : []), c.note.body.trim());
-		const text = `---\n${stringifyYaml(head, { lineWidth: 0 }).trimEnd()}\n---\n${body.join("\n")}\n`;
+		const text = serializeRejected(p.candidate, { from: p.host, rejected: this.r.today, reason });
 		await writeUnique(this.path("rejected"), `${this.r.today}-${slugOf(p.rel)}`, text);
 		await this.removeCandidate(p);
 		return "rejected";
@@ -340,16 +305,24 @@ class Review {
 	private async apply(p: Pending, edited: Edited | undefined, shown: Assessment): Promise<Applied> {
 		if (!(await this.stillPending(p))) return "elsewhere";
 		if (!(await this.unchangedSince(shown))) return "again";
+		const applied = edited?.asNew ? await this.applyAsNew(p, edited) : await this.applyToTarget(p, edited);
+		if (applied === "done") await this.removeCandidate(p);
+		return applied;
+	}
+
+	/** Writes an edited note next to the target it could not apply to, under a free name. */
+	private async applyAsNew(p: Pending, edited: Edited): Promise<Applied> {
+		const slug = basename(p.candidate.target ?? slugOf(p.rel), ".md");
+		const target = notePath(edited.note, slug);
+		if (!validNotePath(target)) return this.refuse(`${target} is not a note path under notes/`);
+		const name = await writeUnique(this.path(dirname(target)), slug, edited.text);
+		this.notify(`pi-dream: wrote ${dirname(target)}/${name}`);
+		return "done";
+	}
+
+	/** Creates (new) or replaces (every other action) the note at the candidate's target; merge also retires its other sources. */
+	private async applyToTarget(p: Pending, edited: Edited | undefined): Promise<Applied> {
 		const c = p.candidate;
-		if (edited?.asNew) {
-			const slug = basename(c.target ?? slugOf(p.rel), ".md");
-			const target = notePath(edited.note, slug);
-			if (!validNotePath(target)) return this.refuse(`${target} is not a note path under notes/`);
-			const name = await writeUnique(this.path(dirname(target)), slug, edited.text);
-			this.notify(`pi-dream: wrote ${dirname(target)}/${name}`);
-			await this.removeCandidate(p);
-			return "done";
-		}
 		const target = c.target!;
 		const state = await assess(this.r.memoryRoot, c);
 		const note = edited?.note ?? resultNote(c, state.currents, this.r.today);
@@ -364,9 +337,9 @@ class Review {
 				if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 				return "again";
 			}
-		} else {
-			await writeAtomic(this.path(target), text);
+			return "done";
 		}
+		await writeAtomic(this.path(target), text);
 		if (c.action === "merge") {
 			for (const source of c.sources ?? []) {
 				if (source.path === target) continue;
@@ -374,7 +347,6 @@ class Review {
 				if (current) await writeAtomic(this.path(source.path), serializeNote({ ...current, status: "retired", updated: this.r.today }));
 			}
 		}
-		await this.removeCandidate(p);
 		return "done";
 	}
 }

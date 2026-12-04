@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs";
-import { mkdir, open, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { open, readdir, readFile, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { writeAtomic } from "./files.ts";
 
 export interface SessionFile {
 	path: string;
@@ -103,19 +104,12 @@ export async function eligibleSessions(
 	return files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
 }
 
-export async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
-	await mkdir(dirname(file), { recursive: true });
-	const temp = `${file}.${process.pid}.tmp`;
-	await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-	await rename(temp, file);
-}
-
 /** Records the sessions a finished dream used, with the size and time they had when it read them. */
 export async function markDreamed(file: string, state: DreamState, used: SessionFile[], runId: string, now: Date): Promise<DreamState> {
 	const next: DreamState = { version: 1, sessions: { ...state.sessions } };
 	for (const session of used) {
 		next.sessions[session.path] = { size: session.size, mtimeMs: session.mtimeMs, dreamedAt: now.toISOString(), runId };
 	}
-	await writeJsonAtomic(file, next);
+	await writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`, 0o600);
 	return next;
 }

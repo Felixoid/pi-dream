@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import { type DreamConfig, isInside } from "./config.ts";
+import { basename, join } from "node:path";
+import type { DreamConfig } from "./config.ts";
+import { isInside, realPath } from "./paths.ts";
 import { projectKey } from "./project.ts";
 
 const REDACTIONS: Array<[RegExp, string]> = [
@@ -130,17 +131,6 @@ export async function prepareTranscript(file: string, options: { cap: number; ho
 	if (cwd) transcript.cwd = cwd;
 	if (project) transcript.project = project;
 	return transcript;
-}
-
-/** Resolves symlinks through the nearest existing ancestor, so not-yet-created paths compare correctly. */
-function realPath(path: string): string {
-	let current = resolve(path);
-	const rest: string[] = [];
-	while (!existsSync(current) && dirname(current) !== current) {
-		rest.unshift(basename(current));
-		current = dirname(current);
-	}
-	return join(realpathSync(current), ...rest);
 }
 
 function runId(now: Date): string {

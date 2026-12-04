@@ -85,11 +85,9 @@ export function splitFrontmatter(text: string): { data: Record<string, unknown>;
 	return { data: data as Record<string, unknown>, body: text.slice(match[0].length) };
 }
 
+/** Frontmatter is parsed with the failsafe schema, so every scalar arrives as a string. */
 function asString(value: unknown): string | undefined {
-	if (typeof value === "string") return value.trim() || undefined;
-	if (value instanceof Date) return value.toISOString().slice(0, 10);
-	if (typeof value === "number") return String(value);
-	return undefined;
+	return typeof value === "string" ? value.trim() || undefined : undefined;
 }
 
 function stringList(value: unknown, field: string): string[] | string {
@@ -149,8 +147,42 @@ export function notePath(note: Pick<Note, "kind" | "project">, slug: string): st
 	return note.kind === "project" ? `notes/project/${note.project}/${slug}.md` : `notes/${note.kind}/${slug}.md`;
 }
 
+/** The kind and project a note path implies; the inverse of notePath. */
+export function pathKind(path: string): Pick<Note, "kind" | "project"> {
+	const parts = path.split("/");
+	const folder = parts[1];
+	if (folder === "project") return { kind: "project", project: parts.slice(2, -1).join("/") };
+	return { kind: folder === "situational" ? "situational" : "core" };
+}
+
 export function formatEvidence(e: Evidence): string {
 	return `${e.host} ${e.date} ${e.session} ${e.entry}: ${e.paraphrase}`;
+}
+
+/** The note's `seen` line for one piece of evidence: host, session date and session ID. */
+export function seenLine(e: Evidence): string {
+	return `${e.host} ${e.date} ${e.session}`;
+}
+
+export function unionLines(...lists: string[][]): string[] {
+	return [...new Set(lists.flat())];
+}
+
+/** Candidate and rejected files are named `<date>-<slug>.md`; this returns the slug. */
+export function stripDatePrefix(name: string): string {
+	return name.replace(/\.md$/, "").replace(/^\d{4}-\d{2}-\d{2}-/, "");
+}
+
+/** What `rejected/` keeps of a turned-down candidate: no evidence, just enough for a dream not to propose it again. */
+export function serializeRejected(candidate: Candidate, fields: { from: string; rejected: string; reason: string }): string {
+	const head: Record<string, unknown> = { action: candidate.action };
+	if (candidate.target) head.target = candidate.target;
+	if (candidate.sources) head.sources = candidate.sources.map((s) => s.path);
+	Object.assign(head, fields);
+	const body = [`Rationale: ${candidate.rationale}`];
+	const note = candidate.note;
+	if (note) body.push("", "Proposed note:", ...(note.when ? [`when: ${note.when}`] : []), note.body.trim());
+	return `---\n${stringifyYaml(head, { lineWidth: 0 }).trimEnd()}\n---\n${body.join("\n")}\n`;
 }
 
 function parseEvidence(value: unknown): Evidence[] | string {

@@ -8,7 +8,7 @@ Setup: done
 
 Started: 2026-12-02T18:00:00Z
 
-Last updated: 2026-12-04T10:43:40.526Z
+Last updated: 2026-12-04T11:46:59.432Z
 
 Feature phase: reviewing
 
@@ -21,7 +21,7 @@ Feature phase: reviewing
 | 4 | ✅ | Track dreamed sessions | — | 2fb2644 |
 | 5 | ✅ | Prepare transcripts | — | 96a17a6 |
 | 6 | ✅ | Dream run | ⏸ full | dea4743 d698a8b |
-| 7 | ✅ | Review all candidates | ⏸ full | cdfdc95 |
+| 7 | ✅ | Review all candidates | ⏸ full | cdfdc95 0c70fd1 |
 
 ## Execution summary
 | R# | Requirement | How it was built | Deviated? | Evidence |
@@ -45,6 +45,8 @@ Feature phase: reviewing
 **R6 dream run.** Additions to the design, all within its intent: `/dream` starts the worker in the background and returns, because pi awaits a command handler before reading the next input, so a blocking `/dream` would make `/dream cancel` impossible to type; the result arrives as a notification. A total transcript budget `maxDreamBytes` (default 1.5 MiB, user decision) joins `maxSessionsPerDream`; the newest session always goes in. The worker also gets `--no-prompt-templates`, and its instructions go in `<run>/prompt.md` through `--append-system-prompt`. A new project note must name the project of one of the dreamed sessions, and revise or merge must keep the target's kind and project, so the code catches a model that invents a repository or moves a note across folders. Frontmatter is parsed with YAML's failsafe schema (every value is text), so a hash or date never turns into a number. Follow-up noted by the user: a swarm of dream workers for later stages.
 
 **Project key (after R7).** The design keyed projects by the normalized `origin` remote alone, so a session in `~/.pi` (not a Git repository) had no project, and a dream could only scope a lesson from it as situational. `src/project.ts` now names a folder's project the same on every host: the normalized `origin`, else the first other remote, skipping remotes that are local paths; else `git/<root commit>`; outside Git, the top dot folder in `$HOME` (`~/.pi/agent` is `home/.pi`, user decision: no other splitting); otherwise none. R3, R5 and R6 all use it. The worker prompt also gained a rule that decisions settled for one product's design are not lessons, after a real dream proposed a pi-dream requirement as a situational note.
+
+**Feature review fixes and hardening.** The parallel feature review (spec, tracing, smell, hazard) found no blocker. The fix commit: Edit on a stale candidate also needs the second confirmation; review remembers the hash of every file it showed and shows the candidate again if one changed before applying; a merge into a taken new path is a conflict; project keys reject empty, `.` and `..` segments and every computed path is checked before writing; dot folder keys are lowercase; a session without a header timestamp takes its file date and every candidate is reparsed before filing; prepare errors and partial filing are reported; failed candidate deletes are reported; project notes need `when`; subagent child sessions (name prefix `agent_team `, configurable) are not dreamed. The hardening commit: a worker timeout (30 minutes), a cap of 20 candidates per dream, run folders scrubbed of transcripts and memory copies when a run ends and pruned to the last 10, a snapshot of regular `.md` files only, a hashed transcript word index built once per dream, a per-host dream lock across pi processes, temp-file cleanup on a failed atomic write, the sessions listed in the preview, a test that pins the worker prompt's rules, a warning for unknown config keys, a README that warns against syncing the dream dir, and the reviewers' smell fixes (shared path, file and format helpers; named constants; one session and transcript list; `remote` renamed to `projectKey`; review's apply split in two). Additions the reviewers flagged as unrecorded scope, all within the design's intent: the guard limits reads to the run folder, transcripts include user shell (`!`) entries, and one generic `key=value` secret pattern joins the required ones. User decisions: keep the design doc as written (this file tracks the changes); skip child sessions. Not done: a quadratic review diff (notes are small) and a detached worker.
 
 ## Code digest
 

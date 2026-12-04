@@ -2,30 +2,30 @@ import { join } from "node:path";
 import { type NoteFile, readNotes } from "./format.ts";
 
 export interface Memory {
-	remote?: string;
+	projectKey?: string;
 	core: NoteFile[];
 	project: NoteFile[];
 	situational: NoteFile[];
 	warnings: string[];
 }
 
-export async function readMemory(memoryRoot: string, remote: string | undefined): Promise<Memory> {
+export async function readMemory(memoryRoot: string, projectKey: string | undefined): Promise<Memory> {
 	const active = (files: NoteFile[]) => files.filter((f) => f.note.status === "active");
 	const core = await readNotes(memoryRoot, "notes/core");
 	const situational = await readNotes(memoryRoot, "notes/situational");
 	const warnings = [...core.warnings, ...situational.warnings];
-	let project: NoteFile[] = [];
-	if (remote) {
-		const read = await readNotes(memoryRoot, `notes/project/${remote}`);
+	let projectNotes: NoteFile[] = [];
+	if (projectKey) {
+		const read = await readNotes(memoryRoot, `notes/project/${projectKey}`);
 		warnings.push(...read.warnings);
-		project = read.notes.filter((f) => {
-			if (f.note.project === remote) return true;
+		projectNotes = read.notes.filter((f) => {
+			if (f.note.project === projectKey) return true;
 			warnings.push(`${f.path}: skipped, its project ${f.note.project} does not match the folder`);
 			return false;
 		});
 	}
-	const memory: Memory = { core: active(core.notes), project: active(project), situational: active(situational.notes), warnings };
-	if (remote) memory.remote = remote;
+	const memory: Memory = { core: active(core.notes), project: active(projectNotes), situational: active(situational.notes), warnings };
+	if (projectKey) memory.projectKey = projectKey;
 	return memory;
 }
 
@@ -59,10 +59,10 @@ export function renderMemory(memory: Memory, memoryRoot: string, budgetBytes: nu
 			used += size;
 		} else indexed.push(file);
 	}
-	if (inFull.length > 0) parts.push(`## Project notes for ${memory.remote}\n\n${inFull.map(full).join("\n\n")}`);
+	if (inFull.length > 0) parts.push(`## Project notes for ${memory.projectKey}\n\n${inFull.map(full).join("\n\n")}`);
 	if (indexed.length > 0) {
 		parts.push(
-			`## More project notes for ${memory.remote}\n\nOver the memory budget; open one with read when it applies:\n${indexed.map((f) => indexLine(memoryRoot, f)).join("\n")}`,
+			`## More project notes for ${memory.projectKey}\n\nOver the memory budget; open one with read when it applies:\n${indexed.map((f) => indexLine(memoryRoot, f)).join("\n")}`,
 		);
 		warnings.push(`memory budget ${budgetBytes} bytes: listed as an index instead of in full: ${indexed.map((f) => f.path).join(", ")}`);
 	}

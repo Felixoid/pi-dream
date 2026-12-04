@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
 import { parseCandidate, sha256 } from "../src/format.ts";
@@ -94,13 +94,17 @@ test("the worker runs isolated: no session, extensions, skills or context files,
 	await t.start();
 	await t.run("--model anthropic/claude-x");
 	const [runDir] = t.runDirs();
-	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { argv: string[]; out: string };
+	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { argv: string[]; out: string; runDir: string[] };
 	for (const flag of ["--no-session", "--no-extensions", "--no-skills", "--no-context-files"]) assert.ok(invocation.argv.includes(flag), flag);
 	assert.equal(invocation.argv[invocation.argv.indexOf("--tools") + 1], "read,grep,find,ls,write");
 	assert.match(invocation.argv[invocation.argv.indexOf("-e") + 1]!, /guard\.ts$/);
 	assert.equal(invocation.argv[invocation.argv.indexOf("--model") + 1], "anthropic/claude-x");
 	assert.equal(invocation.out, join(runDir!, "out"));
-	for (const dir of ["transcripts", "notes", "candidates", "rejected"]) assert.ok(existsSync(join(runDir!, dir)), dir);
+	for (const dir of ["transcripts", "notes", "candidates", "rejected"]) {
+		assert.ok(invocation.runDir.includes(dir), `${dir} while the worker ran`);
+		assert.ok(!existsSync(join(runDir!, dir)), `${dir} removed once the run ended`);
+	}
+	for (const kept of ["run.json", "prompt.md", "worker.log", "out"]) assert.ok(existsSync(join(runDir!, kept)), kept);
 });
 
 test("valid candidates are filed under candidates/<host>/<date>-<slug>.md, never overwriting, and the sessions are marked dreamed", async () => {
@@ -237,7 +241,8 @@ test("one dream takes at most maxSessionsPerDream sessions and maxDreamBytes of 
 	const dialog = t.session.dialogs[0];
 	assert.match(dialog && "message" in dialog ? dialog.message : "", /2 new sessions.*1 more wait/s);
 	const [runDir] = t.runDirs();
-	assert.deepEqual(readdirSync(join(runDir!, "transcripts")).sort(), [
+	const seen = (dir: string) => (JSON.parse(readFileSync(join(dir, "fake-invocation.json"), "utf8")) as { transcripts: string[] }).transcripts;
+	assert.deepEqual(seen(runDir!), [
 		"5e550000-0000-0000-0000-000000000002.md",
 		"5e550000-0000-0000-0000-000000000003.md",
 	]);
@@ -246,7 +251,7 @@ test("one dream takes at most maxSessionsPerDream sessions and maxDreamBytes of 
 	await small.start();
 	await small.run();
 	const [smallRun] = small.runDirs();
-	assert.deepEqual(readdirSync(join(smallRun!, "transcripts")), ["5e550000-0000-0000-0000-000000000003.md"], "the newest one always fits");
+	assert.deepEqual(seen(smallRun!), ["5e550000-0000-0000-0000-000000000003.md"], "the newest one always fits");
 });
 
 test("fix H: a dream that cannot be prepared says why instead of failing silently", async () => {
@@ -266,4 +271,87 @@ test("subagent child sessions are not dreamed", async () => {
 	await t.run("", [() => false]);
 	const dialog = t.session.dialogs[0];
 	assert.match(dialog && "message" in dialog ? dialog.message : "", /^1 new session /);
+});
+
+test("hardening: a worker running past workerTimeoutMinutes is stopped and nothing is filed", async () => {
+	const t = setup({ plan: { files: { "good.md": newCandidate() }, sleepMs: 30_000 }, config: { workerTimeoutMinutes: 1 } });
+	await t.start();
+	const realSetTimeout = globalThis.setTimeout;
+	globalThis.setTimeout = ((fn: () => void, ms?: number) => realSetTimeout(fn, ms === 60_000 ? 200 : ms)) as typeof setTimeout;
+	try {
+		await t.run();
+	} finally {
+		globalThis.setTimeout = realSetTimeout;
+	}
+	assert.deepEqual(t.candidates(), []);
+	assert.match(t.messages(), /ran longer than 1 minutes and was stopped/);
+	const [runDir] = t.runDirs();
+	assert.equal(JSON.parse(readFileSync(join(runDir!, "run.json"), "utf8")).status, "timeout");
+});
+
+test("hardening: at most maxCandidatesPerDream candidates are filed; the rest are dropped with a reason", async () => {
+	const files = Object.fromEntries(["a", "b", "c"].map((n) => [`${n}.md`, newCandidate()]));
+	const t = setup({ plan: { files }, config: { maxCandidatesPerDream: 2 } });
+	await t.start();
+	await t.run();
+	assert.deepEqual(t.candidates(), ["2026-12-02-a.md", "2026-12-02-b.md"]);
+	assert.match(t.messages(), /c\.md: over the limit of 2 candidates per dream/);
+});
+
+test("hardening: a finished run keeps only its record, and old runs beyond keepRuns are deleted", async () => {
+	const t = setup({ sessions: 3, config: { keepRuns: 2, maxSessionsPerDream: 1 }, plan: {} });
+	await t.start();
+	const runs = join(t.agentDir, "dreams", "runs");
+	mkdirSync(join(runs, "20000101-000000-aaaaaa"), { recursive: true });
+	mkdirSync(join(runs, "20000102-000000-bbbbbb"), { recursive: true });
+	await t.run();
+	const names = readdirSync(runs).sort();
+	assert.equal(names.length, 2);
+	assert.equal(names[0], "20000102-000000-bbbbbb");
+	assert.deepEqual(readdirSync(join(runs, names[1]!)).sort(), ["fake-invocation.json", "out", "prompt.md", "run.json", "worker.log"]);
+});
+
+test("hardening: the snapshot copies only regular .md notes and skips symlinks", async () => {
+	const t = setup({ plan: {} });
+	t.note("notes/core/real.md", "---\nkind: core\n---\nReal.\n");
+	t.note("notes/core/skip.txt", "not a note");
+	mkdirSync(join(t.memoryRoot, "notes", "situational"), { recursive: true });
+	mkdirSync(join(t.root, "elsewhere"), { recursive: true });
+	writeFileSync(join(t.root, "elsewhere", "big.md"), "outside");
+	symlinkSync(join(t.root, "elsewhere"), join(t.memoryRoot, "notes", "situational", "loop"));
+	symlinkSync(join(t.root, "elsewhere", "big.md"), join(t.memoryRoot, "notes", "core", "link.md"));
+	const worker = join(t.root, "list-worker.mjs");
+	writeFileSync(worker, `import { readdirSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nconst run = process.env.PI_DREAM_RUN;\nwriteFileSync(join(run, "seen.json"), JSON.stringify({ core: readdirSync(join(run, "notes/core")).sort(), situational: readdirSync(join(run, "notes/situational")).sort() }));\n`);
+	const pi = fakePi();
+	const dream = createDreamExtension({ agentDir: t.agentDir, home: t.root, hostname: "mc-fel", env: { PI_DREAM_MEMORY: t.memoryRoot, PI_DREAM_WORKER_COMMAND: `${process.execPath} ${worker}` }, now: NOW });
+	dream.extension(pi.api);
+	const session = fakeCtx({ cwd: t.root, respond: [confirmYes] });
+	await pi.command("dream", "", session.ctx);
+	await dream.settled();
+	const [runDir] = t.runDirs();
+	assert.deepEqual(JSON.parse(readFileSync(join(runDir!, "seen.json"), "utf8")), { core: ["real.md"], situational: [] });
+});
+
+test("hardening: a second pi process on the same host cannot start a dream while one runs", async () => {
+	const t = setup({ plan: {} });
+	await t.start();
+	mkdirSync(join(t.agentDir, "dreams"), { recursive: true });
+	writeFileSync(join(t.agentDir, "dreams", "dream.lock"), `${process.ppid}\n`);
+	await t.run("", []);
+	assert.match(t.messages(), new RegExp(`another pi process \\(pid ${process.ppid}\\) is dreaming`));
+	assert.equal(t.session.dialogs.length, 0);
+	writeFileSync(join(t.agentDir, "dreams", "dream.lock"), "999999999\n");
+	await t.run("", [() => false]);
+	assert.equal(t.session.dialogs.length, 1, "a lock left by a dead process is taken over");
+	assert.ok(!existsSync(join(t.agentDir, "dreams", "dream.lock")), "the lock is released after a declined dream");
+});
+
+test("hardening: the preview lists each session with its date, project or cwd, and size", async () => {
+	const t = setup({ sessions: 2, plan: {} });
+	await t.start();
+	await t.run("", [() => false]);
+	const dialog = t.session.dialogs[0];
+	const message = dialog && "message" in dialog ? dialog.message : "";
+	assert.match(message, new RegExp(`^- 2026-12-02 ${t.root.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} \\(\\d+ KB\\)$`, "m"));
+	assert.match(message, /^- 2026-12-01 /m);
 });

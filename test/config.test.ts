@@ -104,3 +104,12 @@ test("the default memory root gives no warning at session start even before it e
 	await pi.emit("session_start", { reason: "startup" }, session.ctx);
 	assert.deepEqual(session.notifications, []);
 });
+
+test("hardening: an unknown config key, such as the old memoryRoot, is reported", () => {
+	const home = tempRoot();
+	const agentDir = join(home, "agent");
+	mkdirSync(join(agentDir, "dreams"), { recursive: true });
+	writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify({ memoryRoot: "~/x", host: "h" }));
+	const { warnings } = loadConfig({ home, agentDir, env: {} });
+	assert.deepEqual(warnings.map((w) => w.replace(/^.*config\.json: /, "")), ["unknown key memoryRoot is ignored"]);
+});

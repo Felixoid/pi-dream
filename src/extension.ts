@@ -1,8 +1,21 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { type DreamConfig, ensureLayout, loadConfig, memoryRootUsable } from "./config.ts";
-import { type DreamPlan, discardRun, FilingError, fileCandidates, localDate, prepareDream, startWorker, type Worker, writeRunManifest } from "./dream.ts";
+import { type DreamConfig, type Environment, ensureLayout, loadConfig, memoryRootUsable } from "./config.ts";
+import {
+	acquireDreamLock,
+	type DreamPlan,
+	discardRun,
+	FilingError,
+	fileCandidates,
+	localDate,
+	prepareDream,
+	pruneRuns,
+	scrubRun,
+	startWorker,
+	type Worker,
+	writeRunManifest,
+} from "./dream.ts";
 import { readMemory, renderMemory } from "./loader.ts";
 import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
@@ -10,11 +23,7 @@ import { eligibleSessions, loadState, markDreamed } from "./sessions.ts";
 
 const SECTION = "dream_memory";
 
-export interface DreamExtensionOptions {
-	agentDir?: string;
-	home?: string;
-	hostname?: string;
-	env?: Record<string, string | undefined>;
+export interface DreamExtensionOptions extends Environment {
 	now?: () => Date;
 }
 
@@ -50,10 +59,13 @@ function parseDreamArgs(args: string): { cancel: boolean; model?: string } {
 }
 
 function preview(plan: DreamPlan, config: DreamConfig, model: string | undefined): string {
-	const count = `${plan.selected.length} new session${plan.selected.length === 1 ? "" : "s"} (${kilobytes(plan.bytes)} of transcripts)`;
+	const n = plan.entries.length;
+	const count = `${n} new session${n === 1 ? "" : "s"} (${kilobytes(plan.bytes)} of transcripts)`;
 	const waiting = plan.waiting > 0 ? `; ${plan.waiting} more wait for the next dream` : "";
+	const sessions = plan.entries.map(({ transcript: t }) => `- ${t.date} ${t.project ?? t.cwd ?? t.sessionId} (${kilobytes(Buffer.byteLength(t.text))})`);
 	return [
 		`${count}${waiting}`,
+		...sessions,
 		`Model: ${model ?? "pi's default model"}`,
 		`Run folder: ${plan.dir}`,
 		`Memory: ${config.memoryRoot} (host ${config.host})`,
@@ -61,7 +73,6 @@ function preview(plan: DreamPlan, config: DreamConfig, model: string | undefined
 }
 
 export function createDreamExtension(options: DreamExtensionOptions = {}): DreamExtension {
-	let config: DreamConfig | undefined;
 	/** Rendered once per session, so a note synced mid-session waits for the next one. */
 	let memoryText: string | undefined;
 	let running: { worker: Worker; finished: Promise<void> } | undefined;
@@ -70,9 +81,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 
 	const extension = (pi: ExtensionAPI): void => {
 		pi.on("session_start", async (_event, ctx) => {
-			const loaded = loadConfig(options);
-			config = loaded.config;
-			const warnings = [...loaded.warnings];
+			const { config, warnings } = loadConfig(options);
 			memoryText = undefined;
 			if (!memoryRootUsable(config)) {
 				warnings.push(`memory root ${config.memoryRoot} is unavailable (its parent folder does not exist); no memory loaded`);
@@ -119,47 +128,72 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		});
 	};
 
+	/** Loads the config for a command and shows its warnings; undefined when the memory root cannot be used. */
+	async function commandConfig(ctx: ExtensionContext): Promise<DreamConfig | undefined> {
+		const { config, warnings } = loadConfig(options);
+		warn(ctx, warnings);
+		try {
+			await ensureLayout(config);
+			return config;
+		} catch (error) {
+			tell(ctx, `pi-dream: ${(error as Error).message}`, "error");
+			return undefined;
+		}
+	}
+
 	async function review(ctx: ExtensionContext): Promise<void> {
 		if (!ctx.hasUI) return;
-		const cfg = loadConfig(options).config;
-		try {
-			await ensureLayout(cfg);
-		} catch (error) {
-			return tell(ctx, `pi-dream: ${(error as Error).message}`, "error");
-		}
+		const cfg = await commandConfig(ctx);
+		if (!cfg) return;
 		await runReview({ ctx, memoryRoot: cfg.memoryRoot, today: localDate(now()) });
 	}
 
 	async function startDream(ctx: ExtensionContext, model: string | undefined): Promise<void> {
-		const cfg = loadConfig(options).config;
+		const cfg = await commandConfig(ctx);
+		if (!cfg) return;
+		const lock = await acquireDreamLock(cfg.dreamDir);
+		if (typeof lock === "number") return tell(ctx, `pi-dream: another pi process (pid ${lock}) is dreaming on this host.`, "warning");
+		let started = false;
 		try {
-			await ensureLayout(cfg);
-		} catch (error) {
-			return tell(ctx, `pi-dream: ${(error as Error).message}`, "error");
+			started = await dream(ctx, cfg, model, lock);
+		} finally {
+			if (!started) await lock();
 		}
+	}
+
+	/** Returns true once the worker runs in the background; the lock is then released when it finishes. */
+	async function dream(ctx: ExtensionContext, cfg: DreamConfig, model: string | undefined, release: () => Promise<void>): Promise<boolean> {
+		await pruneRuns(cfg.dreamDir, cfg.keepRuns - 1);
 		const stateFile = join(cfg.dreamDir, "state.json");
 		const { state, warning } = await loadState(stateFile);
 		if (warning) tell(ctx, `pi-dream: ${warning}`, "warning");
 		let plan: DreamPlan;
 		try {
 			const eligible = await eligibleSessions(cfg.sessionsDir, state, ctx.sessionManager.getSessionFile(), cfg.skipSessionNamePrefixes);
-			if (eligible.length === 0) return tell(ctx, "pi-dream: no new sessions to dream over.");
+			if (eligible.length === 0) {
+				tell(ctx, "pi-dream: no new sessions to dream over.");
+				return false;
+			}
 			plan = await prepareDream(cfg, eligible, now());
 		} catch (error) {
-			return tell(ctx, `pi-dream: could not prepare the dream: ${(error as Error).message}`, "error");
+			tell(ctx, `pi-dream: could not prepare the dream: ${(error as Error).message}`, "error");
+			return false;
 		}
 		const ok = ctx.hasUI && (await ctx.ui.confirm("Start a dream?", preview(plan, cfg, model)));
 		if (!ok) {
 			await discardRun(plan);
-			return tell(ctx, "pi-dream: dream not started.");
+			tell(ctx, "pi-dream: dream not started.");
+			return false;
 		}
-		const worker = startWorker(plan, model ? { model, env } : { env });
+		const timeoutMs = cfg.workerTimeoutMinutes * 60_000;
+		const worker = startWorker(plan, model ? { model, env, timeoutMs } : { env, timeoutMs });
 		ctx.ui.setStatus("pi-dream", "dreaming");
 		const finished = worker.done
 			.then(async (result) => {
 				if (result.cancelled) {
-					await writeRunManifest(plan, { status: "cancelled" });
-					return tell(ctx, `pi-dream: dream cancelled; nothing filed. Log: ${result.log}`, "warning");
+					await writeRunManifest(plan, { status: result.timedOut ? "timeout" : "cancelled" });
+					const why = result.timedOut ? `the worker ran longer than ${cfg.workerTimeoutMinutes} minutes and was stopped` : "dream cancelled";
+					return tell(ctx, `pi-dream: ${why}; nothing filed. Log: ${result.log}`, "warning");
 				}
 				if (result.code !== 0 || result.error) {
 					await writeRunManifest(plan, { status: "failed", code: result.code, signal: result.signal, error: result.error });
@@ -167,7 +201,8 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					return tell(ctx, `pi-dream: the dream worker ${why}; nothing filed. Log: ${result.log}`, "error");
 				}
 				const filing = await fileCandidates(plan, cfg, now());
-				await markDreamed(stateFile, (await loadState(stateFile)).state, plan.selected, plan.id, now());
+				const sessions = plan.entries.map((e) => e.session);
+				await markDreamed(stateFile, (await loadState(stateFile)).state, sessions, plan.id, now());
 				await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped });
 				const lines = [
 					`pi-dream: filed ${filing.filed.length} candidate${filing.filed.length === 1 ? "" : "s"} in candidates/${cfg.host}/; review with /dream-review.`,
@@ -184,8 +219,10 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				const partly = filed.length > 0 ? ` ${filed.length} candidate(s) were filed before it stopped: ${filed.join(", ")}.` : "";
 				tell(ctx, `pi-dream: the dream failed: ${(error as Error).message}.${partly} Run folder: ${plan.dir}`, "error");
 			})
-			.finally(() => {
+			.finally(async () => {
 				running = undefined;
+				await scrubRun(plan).catch(() => undefined);
+				await release().catch(() => undefined);
 				try {
 					ctx.ui.setStatus("pi-dream", undefined);
 				} catch {
@@ -193,6 +230,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				}
 			});
 		running = { worker, finished };
+		return true;
 	}
 
 	return { extension, settled: async () => running?.finished };

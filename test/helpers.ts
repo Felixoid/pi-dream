@@ -203,7 +203,7 @@ export function writePlanWorker(dir: string): string {
 import { join } from "node:path";
 const run = process.env.PI_DREAM_RUN;
 const out = process.env.PI_DREAM_OUT;
-writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out }));
+writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts: readdirSync(join(run, "transcripts")).sort() }));
 const plan = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8"));
 const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md")).sort();
 const text = transcripts.map((n) => readFileSync(join(run, "transcripts", n), "utf8")).join("\\n");

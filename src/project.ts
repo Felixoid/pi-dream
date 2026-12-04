@@ -4,10 +4,11 @@ import { promisify } from "node:util";
 import { normalizeRemote } from "./format.ts";
 
 const execFileAsync = promisify(execFile);
+const GIT_TIMEOUT_MS = 5000;
 
 async function git(cwd: string, ...args: string[]): Promise<string | undefined> {
 	try {
-		const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], { timeout: 5000 });
+		const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS });
 		return stdout.trim() || undefined;
 	} catch {
 		return undefined;

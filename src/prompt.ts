@@ -3,6 +3,8 @@ export interface PromptInput {
 	outDir: string;
 	host: string;
 	today: string;
+	/** Length of the copied-word run that gets a proposal dropped. */
+	verbatimWords: number;
 	transcripts: Array<{ file: string; sessionId: string; date: string; project?: string }>;
 }
 
@@ -62,7 +64,7 @@ Read notes/, candidates/ and rejected/ first.
 
 ## Rules for every proposal
 
-- Write in plain language, in your own words. Paraphrase; never copy 12 or more words in a row from
+- Write in plain language, in your own words. Paraphrase; never copy ${input.verbatimWords} or more words in a row from
   a transcript, and quote nothing.
 - Never write secrets, tokens, keys, passwords or personal data.
 - Cite evidence as "${input.host} <session-date> <session-id> <entry-id>: <one-line paraphrase>",

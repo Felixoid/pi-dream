@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir, hostname as osHostname } from "node:os";
-import { dirname, join, relative, resolve, isAbsolute } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export interface DreamConfig {
@@ -18,6 +18,11 @@ export interface DreamConfig {
 	maxSessionsPerDream: number;
 	/** Total transcript bytes one dream may read; the newest session always fits. */
 	maxDreamBytes: number;
+	/** A worker still running after this long is stopped like /dream cancel. */
+	workerTimeoutMinutes: number;
+	maxCandidatesPerDream: number;
+	/** Run folders kept in the dream dir; older ones are deleted when a dream starts. */
+	keepRuns: number;
 	/** Sessions whose name starts with one of these are subagent children with their own prompts, and are not dreamed. */
 	skipSessionNamePrefixes: string[];
 }
@@ -30,7 +35,16 @@ export interface Environment {
 	env?: Record<string, string | undefined>;
 }
 
-const NUMERIC_KEYS = ["budgetBytes", "toolResultCap", "maxSessionsPerDream", "maxDreamBytes"] as const;
+const NUMERIC_KEYS = [
+	"budgetBytes",
+	"toolResultCap",
+	"maxSessionsPerDream",
+	"maxDreamBytes",
+	"workerTimeoutMinutes",
+	"maxCandidatesPerDream",
+	"keepRuns",
+] as const;
+const KNOWN_KEYS = new Set<string>(["host", "sessionsDir", "skipSessionNamePrefixes", ...NUMERIC_KEYS]);
 
 function expandHome(path: string, home: string): string {
 	if (path === "~") return home;
@@ -40,11 +54,6 @@ function expandHome(path: string, home: string): string {
 
 function shortHost(name: string): string {
 	return (name.split(".")[0] ?? name).replace(/[^A-Za-z0-9_-]/g, "-") || "host";
-}
-
-export function isInside(root: string, path: string): boolean {
-	const rel = relative(resolve(root), resolve(path));
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
 function readConfigFile(file: string, warnings: string[]): Record<string, unknown> {
@@ -82,12 +91,18 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 		toolResultCap: 2 * 1024,
 		maxSessionsPerDream: 20,
 		maxDreamBytes: 1.5 * 1024 * 1024,
+		workerTimeoutMinutes: 30,
+		maxCandidatesPerDream: 20,
+		keepRuns: 10,
 		skipSessionNamePrefixes: ["agent_team "],
 	};
 	if (raw.skipSessionNamePrefixes !== undefined) {
 		const value = raw.skipSessionNamePrefixes;
 		if (Array.isArray(value) && value.every((v) => typeof v === "string")) config.skipSessionNamePrefixes = value;
 		else warnings.push(`${file}: skipSessionNamePrefixes must be a list of strings, using the default`);
+	}
+	for (const key of Object.keys(raw)) {
+		if (!KNOWN_KEYS.has(key)) warnings.push(`${file}: unknown key ${key} is ignored`);
 	}
 	for (const key of NUMERIC_KEYS) {
 		const value = raw[key];
