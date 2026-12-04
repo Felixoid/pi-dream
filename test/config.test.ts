@@ -113,3 +113,16 @@ test("hardening: an unknown config key, such as the old memoryRoot, is reported"
 	const { warnings } = loadConfig({ home, agentDir, env: {} });
 	assert.deepEqual(warnings.map((w) => w.replace(/^.*config\.json: /, "")), ["unknown key memoryRoot is ignored"]);
 });
+
+test("model and thinking come from config.json; bad values are reported and ignored", () => {
+	const home = tempRoot();
+	const agentDir = join(home, "agent");
+	mkdirSync(join(agentDir, "dreams"), { recursive: true });
+	writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify({ model: "anthropic/claude-x", thinking: "high" }));
+	assert.deepEqual([loadConfig({ home, agentDir, env: {} }).config.model, loadConfig({ home, agentDir, env: {} }).config.thinking], ["anthropic/claude-x", "high"]);
+	writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify({ model: "no-slash", thinking: "max" }));
+	const { config, warnings } = loadConfig({ home, agentDir, env: {} });
+	assert.equal(config.model, undefined);
+	assert.equal(config.thinking, undefined);
+	assert.equal(warnings.length, 2);
+});

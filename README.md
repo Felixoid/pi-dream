@@ -13,10 +13,15 @@ pi install npm:@felixoid/pi-dream
 
 ## Commands
 
-- `/dream [--model provider/model]`: dream over the sessions not dreamed yet. It shows the
-  sessions, the model and the run folder, asks to confirm, and runs an isolated `pi` worker in the
-  background. Valid candidates land in `candidates/<host>/`.
+- `/dream [--model provider/model] [--thinking level]`: dream over the sessions not dreamed yet.
+  It shows the sessions, the model, the thinking level and the run folder, asks to confirm, and
+  runs an isolated `pi` worker in the background. Valid candidates land in `candidates/<host>/`.
+  The model is the flag, else `model` in the config, else the session's model; the thinking level
+  is the flag, else `thinking` in the config, else pi's default. Arguments, including your models,
+  are suggested as you type.
 - `/dream cancel`: stop a running dream. Nothing is filed and the sessions stay new.
+- `/dream config`: change the settings below in a menu; each value picker starts with "Reset to
+  default", and nothing is written until you choose Save.
 - `/dream-review`: walk every pending candidate from every host, oldest first: approve, edit,
   reject (with a one-line reason) or skip.
 
@@ -72,6 +77,8 @@ two hosts never write the same file at the same time.
 
 | Key | Default | Meaning |
 | -- | -- | -- |
+| `model` | the session's model | the worker's model, as `provider/model` |
+| `thinking` | pi's default | the worker's thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh` |
 | `host` | short hostname | name of this host in candidate folders and `seen` lines |
 | `sessionsDir` | see above | sessions to dream over, when pi uses a custom `sessionDir` |
 | `budgetBytes` | 16384 | size of the loaded memory before project notes become an index |

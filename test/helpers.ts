@@ -72,6 +72,13 @@ export function fakeCtx(options: { cwd: string; sessionFile?: string; respond?: 
 		hasUI: true,
 		mode: "tui",
 		model: { provider: "test", id: "model" },
+		scopedModels: [],
+		modelRegistry: {
+			getAvailable: () => [
+				{ provider: "test", id: "model", name: "Test model" },
+				{ provider: "anthropic", id: "claude-x", name: "Claude X" },
+			],
+		},
 		sessionManager: { getSessionFile: () => options.sessionFile },
 		ui: {
 			notify: (message: string, level = "info") => notifications.push({ message, level }),

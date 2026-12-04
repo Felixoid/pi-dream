@@ -1,0 +1,34 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { dreamCompletions } from "../src/completions.ts";
+
+const MODELS = [
+	{ provider: "anthropic", id: "claude-x", name: "Claude X" },
+	{ provider: "github-copilot", id: "gpt-6", name: "GPT 6" },
+];
+const values = (text: string) => dreamCompletions(text, MODELS)?.map((c) => c.value) ?? null;
+
+test("an empty argument offers the subcommands and both flags", () => {
+	assert.deepEqual(values(""), ["cancel", "config", "--model ", "--thinking "]);
+	assert.deepEqual(values("c"), ["cancel", "config"]);
+	assert.deepEqual(values("--"), ["--model ", "--thinking "]);
+});
+
+test("after --model, models are offered as provider/id, matched anywhere in the name", () => {
+	assert.deepEqual(values("--model "), ["--model anthropic/claude-x ", "--model github-copilot/gpt-6 "]);
+	assert.deepEqual(values("--model gpt"), ["--model github-copilot/gpt-6 "]);
+	assert.deepEqual(values("--model claude x"), null);
+	assert.deepEqual(values("--thinking high --model clau"), ["--thinking high --model anthropic/claude-x "]);
+});
+
+test("after --thinking, the levels are offered", () => {
+	assert.deepEqual(values("--thinking "), ["--thinking off ", "--thinking minimal ", "--thinking low ", "--thinking medium ", "--thinking high ", "--thinking xhigh "]);
+	assert.deepEqual(values("--model a/b --thinking h"), ["--model a/b --thinking high "]);
+});
+
+test("a flag already given is not offered again, and subcommands take no arguments", () => {
+	assert.deepEqual(values("--model a/b "), ["--model a/b --thinking "]);
+	assert.deepEqual(values("--model a/b --thinking low "), null);
+	assert.equal(values("cancel "), null);
+	assert.equal(values("config "), null);
+});

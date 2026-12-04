@@ -167,7 +167,14 @@ export function workerCommand(env: Record<string, string | undefined>): { comman
 	return { command: parts[0] ?? "pi", prefix: parts.slice(1) };
 }
 
-export function startWorker(plan: DreamPlan, options: { model?: string; env: Record<string, string | undefined>; timeoutMs: number }): Worker {
+export interface WorkerOptions {
+	model?: string;
+	thinking?: string;
+	env: Record<string, string | undefined>;
+	timeoutMs: number;
+}
+
+export function startWorker(plan: DreamPlan, options: WorkerOptions): Worker {
 	const { command, prefix } = workerCommand(options.env);
 	const args = [
 		...prefix,
@@ -183,6 +190,7 @@ export function startWorker(plan: DreamPlan, options: { model?: string; env: Rec
 		"--append-system-prompt",
 		join(plan.dir, "prompt.md"),
 		...(options.model ? ["--model", options.model] : []),
+		...(options.thinking ? ["--thinking", options.thinking] : []),
 		"--print",
 		workerTask(plan.outDir),
 	];

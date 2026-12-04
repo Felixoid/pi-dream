@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
 import { parseCandidate, sha256 } from "../src/format.ts";
@@ -354,4 +354,53 @@ test("hardening: the preview lists each session with its date, project or cwd, a
 	const message = dialog && "message" in dialog ? dialog.message : "";
 	assert.match(message, new RegExp(`^- 2026-12-02 ${t.root.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} \\(\\d+ KB\\)$`, "m"));
 	assert.match(message, /^- 2026-12-01 /m);
+});
+
+test("model and thinking: a flag beats config.json, which beats the session; the preview names the source", async () => {
+	const t = setup({ plan: {}, config: { model: "config/model", thinking: "low" } });
+	await t.start();
+	await t.run();
+	const argv = () => {
+		const [runDir] = t.runDirs();
+		return (JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { argv: string[] }).argv;
+	};
+	let args = argv();
+	assert.equal(args[args.indexOf("--model") + 1], "config/model");
+	assert.equal(args[args.indexOf("--thinking") + 1], "low");
+	const first = t.session.dialogs[0];
+	assert.match(first && "message" in first ? first.message : "", /Model: config\/model \(config\)\nThinking: low \(config\)/);
+
+	rmSync(join(t.agentDir, "dreams", "runs"), { recursive: true, force: true });
+	writeFileSync(join(t.sessions[0]!), readFileSync(t.sessions[0]!, "utf8") + "\n");
+	await t.run("--model flag/model --thinking xhigh");
+	args = argv();
+	assert.equal(args[args.indexOf("--model") + 1], "flag/model");
+	assert.equal(args[args.indexOf("--thinking") + 1], "xhigh");
+});
+
+test("without a flag or config, the worker gets the session model and no thinking flag", async () => {
+	const t = setup({ plan: {} });
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	const { argv } = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { argv: string[] };
+	assert.equal(argv[argv.indexOf("--model") + 1], "test/model");
+	assert.ok(!argv.includes("--thinking"));
+	const dialog = t.session.dialogs[0];
+	assert.match(dialog && "message" in dialog ? dialog.message : "", /Model: test\/model \(session\)\nThinking: pi's default \(default\)/);
+});
+
+test("an unknown --thinking level is refused before anything runs", async () => {
+	const t = setup({ plan: {} });
+	await t.start();
+	await t.run("--thinking max", []);
+	assert.match(t.messages(), /--thinking max is not a thinking level/);
+	assert.deepEqual(t.runDirs(), []);
+});
+
+test("the /dream command suggests its arguments, including the session's models", async () => {
+	const t = setup({ plan: {} });
+	await t.start();
+	const command = t.pi.commands.get("dream") as unknown as { getArgumentCompletions: (p: string) => Array<{ value: string }> | null };
+	assert.deepEqual(command.getArgumentCompletions("--model cl")?.map((c) => c.value), ["--model anthropic/claude-x "]);
 });
