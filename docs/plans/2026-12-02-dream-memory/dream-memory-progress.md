@@ -8,9 +8,9 @@ Setup: done
 
 Started: 2026-12-02T18:00:00Z
 
-Last updated: 2026-12-04T11:46:59.432Z
+Last updated: 2026-12-04T13:39:52.121Z
 
-Feature phase: reviewing
+Feature phase: ship-paused
 
 ## Requirements
 | # | Done | Requirement | Per-req ceremony | Commit |
@@ -21,7 +21,7 @@ Feature phase: reviewing
 | 4 | ✅ | Track dreamed sessions | — | 2fb2644 |
 | 5 | ✅ | Prepare transcripts | — | 96a17a6 |
 | 6 | ✅ | Dream run | ⏸ full | dea4743 d698a8b |
-| 7 | ✅ | Review all candidates | ⏸ full | cdfdc95 0c70fd1 |
+| 7 | ✅ | Review all candidates | ⏸ full | cdfdc95 0c70fd1 50c4c10 |
 
 ## Execution summary
 | R# | Requirement | How it was built | Deviated? | Evidence |
@@ -53,6 +53,32 @@ Feature phase: reviewing
 <!-- Written once, after the feature review passes; never back-filled per requirement. -->
 
 ### Summary
+pi now has a memory of reviewed lessons that it loads at every session start, and a way to grow it: `/dream` runs an isolated pi worker over this host's own sessions and files proposed lessons as candidates, and `/dream-review` lets the user approve, edit, reject or skip each one. Only the memory folder (notes, candidates, rejected) is meant to sync between hosts; sessions, transcripts and state stay local, and the code, not the model, checks provenance, copying, secrets and every path before anything reaches the synced folder.
+
 ### Flow
+- **Spine (load)** — `session_start` -> `loadConfig` [R1] -> `projectKey` -> `readMemory` [R2, R3] -> `renderMemory` -> `before_agent_start` puts the `dream_memory` section into `systemPromptOptions.sections` [R3]
+- **Spine (dream)** — `/dream` -> `acquireDreamLock` -> `pruneRuns` -> `eligibleSessions` [R4] -> `prepareDream` (`prepareTranscript` with `redact` [R5], `copyNotes`, `workerPrompt`) -> `confirm` preview -> `startWorker` with the guard [R6] -> `fileCandidates` (`validate`, `resolveTargets`, `VerbatimCheck`) -> `markDreamed` [R4] -> `scrubRun`
+- **Spine (review)** — `/dream-review` -> `listPending` -> per candidate `assess` -> `select` -> `apply` (`stillPending`, `unchangedSince`, `applyToTarget` or `applyAsNew`) -> `removeCandidate` [R7]
+- **Branches**
+  - custom memory root whose parent is missing -> one warning, no memory [R1]
+  - no new sessions -> "no new sessions", no worker; another pi process holds the lock -> refused [R6]
+  - worker exit not 0, `/dream cancel`, session shutdown or timeout -> nothing filed, sessions stay new [R6]
+  - unknown session or entry, 12 copied words, secret, missing target, over the candidate cap -> dropped with the reason [R6]
+  - ⚠️ target hash differs from the dream's -> stale, approve or edit needs a second confirmation [R7]
+  - ⚠️ a touched file changed while the menu was open -> nothing written, the candidate is shown again [R7]
+  - target or source gone, or a new or merge path already taken -> only reject, edit as a new note, skip [R7]
+  - project key: `git@github.com:ClickHouse/ClickHouse.git` -> `github.com/clickhouse/clickhouse`; `~/.pi/agent` outside Git -> `home/.pi` — was: origin remote only
+- **Side effects** — reads: session files, notes, candidates, rejected, `config.json`, `state.json`, git remotes; writes: run folders and `state.json` in the dream dir, `candidates/<host>/`, `notes/`, `rejected/` in the memory root; spawns one `pi` worker per dream
+
 ### Gotchas
+- The dream dir must never sit in a synced folder: run folders hold redacted transcripts while a dream runs, and the code can only refuse a run folder inside the memory root (README warns).
+- Redaction is pattern-based; a secret in an unknown format reaches the local transcript and the worker, though the candidate check uses the same patterns again before anything syncs.
+- Two reviews on two hosts at the same moment can still meet in Nextcloud: the reread-before-apply narrows the window to the sync delay, and a conflicted copy in `notes/` would load as an extra note.
+- macOS short hostnames change with the network (`Mac` vs `mc-fel`); set `host` in `config.json` for stable candidate folders and `seen` lines.
+
 ### Key files
+- `src/dream.ts` — run preparation, the isolated worker, validation and filing of candidates
+- `src/review.ts` — the review menu, stale and change checks, and applying each action
+- `src/extension.ts` — wiring of session start, the prompt section and both commands
+- `src/format.ts` — note and candidate format, validation, and the shared format helpers
+- `src/transcripts.ts` — transcript rendering, redaction and the run folder check
