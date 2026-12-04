@@ -101,6 +101,19 @@ test("approving revise replaces the note and keeps its seen lines; retire marks 
 	assert.deepEqual(readdirSync(join(t.memoryRoot, "candidates", "mc-fel")), []);
 });
 
+test("a revise that adds a project to a project note applies at the same path", async () => {
+	const t = setup();
+	const ci = note("Compare CI runs.", { kind: "project", projects: ["github.com/clickhouse/clickhouse"], when: "CI fails" });
+	const before = t.write("notes/project/ci.md", serializeNote(ci));
+	const projects = ["github.com/clickhouse/clickhouse", "github.com/clickhouse/clickhouse-private"];
+	t.candidate("mc-fel", "2026-12-02-ci.md", { action: "revise", target: "notes/project/ci.md", targetSha256: sha256(before), rationale: "Seen in the private fork.", note: { ...ci, projects } });
+	await t.review([choose("Approve")]);
+	const revised = parseNote(t.read("notes/project/ci.md"));
+	assert.ok(revised.ok);
+	assert.deepEqual(revised.note.projects, projects);
+	assert.deepEqual(readdirSync(join(t.memoryRoot, "candidates", "mc-fel")), []);
+});
+
 test("approving merge writes the merged note at the target and retires the other sources", async () => {
 	const t = setup();
 	const a = t.write("notes/core/a.md", serializeNote(note("A.", { seen: ["h1 2026-10-01 s1"] })));

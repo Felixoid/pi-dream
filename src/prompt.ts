@@ -102,7 +102,7 @@ reviewer a minute, a recurring pattern you skip is lost. Proposing nothing is fi
 - transcripts/: the sessions themselves. Each entry starts with a line
   "### <session-id> <entry-id> <role>". Open a transcript to check a turning point before you cite it.
 ${transcriptList(input.transcripts)}
-- notes/: every approved note, as notes/core/, notes/situational/ and notes/project/<project>/.
+- notes/: every approved note, as notes/core/, notes/situational/ and notes/project/.
 - candidates/<host>/: proposals from every host that wait for review.
 - rejected/: proposals the user turned down, each with the reason.
 ${context}
@@ -126,8 +126,9 @@ project's docs. Propose only what changes how the assistant works next time.
   session, so keep them short and general.
 - situational: true in one kind of situation (a type of task, a tool, a workflow). Needs a "when:"
   line that says when it applies; the assistant opens it only then.
-- project: a finding about one repository. Needs "project:" with the session's project exactly as
-  written in its transcript header, and a "when:" line.
+- project: a finding about one repository, or a few that share code or CI. Needs a "when:" line and
+  "project:" with one project key or a list of them, each exactly as written in a transcript header.
+  When the lesson shows up in another of those repositories, revise the note to add its project.
 
 ## Before proposing
 
@@ -171,7 +172,7 @@ Why: optional one line.
 A project or situational note adds, inside the note frontmatter:
 
 when: one line saying when this applies
-project: github.com/owner/repo
+project: github.com/owner/repo   # project notes only; a list for several repositories
 
 support and retire name the note and have no body:
 

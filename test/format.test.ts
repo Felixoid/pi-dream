@@ -24,7 +24,7 @@ test("a valid note parses into its frontmatter fields and body", () => {
 	assert.ok(result.ok, result.ok ? "" : result.error);
 	const { note } = result;
 	assert.equal(note.kind, "project");
-	assert.equal(note.project, "github.com/clickhouse/clickhouse");
+	assert.deepEqual(note.projects, ["github.com/clickhouse/clickhouse"]);
 	assert.equal(note.when, "touching RWLock code");
 	assert.equal(note.status, "active");
 	assert.deepEqual(note.seen, ["mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e"]);
@@ -193,7 +193,23 @@ test("fix D and J: a project key must be plain path segments, and project notes 
 		assert.ok(!result.ok, project);
 		assert.match(result.error, /project/);
 	}
+	const badInList = parseNote("---\nkind: project\nproject:\n  - github.com/a/b\n  - ../x\nwhen: w\n---\nx\n");
+	assert.ok(!badInList.ok);
+	assert.match(badInList.error, /project: \.\.\/x/);
 	const noWhen = parseNote("---\nkind: project\nproject: github.com/a/b\n---\nx\n");
 	assert.ok(!noWhen.ok);
 	assert.match(noWhen.error, /when: required for project notes/);
+});
+
+test("a project note can name several repositories, and one project stays a plain key", () => {
+	const text = "---\nkind: project\nproject:\n  - https://github.com/ClickHouse/ClickHouse.git\n  - github.com/clickhouse/clickhouse-private\nwhen: w\n---\nx\n";
+	const result = parseNote(text);
+	assert.ok(result.ok, result.ok ? "" : result.error);
+	assert.deepEqual(result.note.projects, ["github.com/clickhouse/clickhouse", "github.com/clickhouse/clickhouse-private"]);
+	const again = parseNote(serializeNote(result.note));
+	assert.ok(again.ok);
+	assert.deepEqual(again.note.projects, result.note.projects);
+	const single = parseNote(NOTE);
+	assert.ok(single.ok);
+	assert.match(serializeNote(single.note), /^project: github\.com\/clickhouse\/clickhouse$/m);
 });

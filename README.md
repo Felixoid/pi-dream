@@ -34,12 +34,13 @@ pi install npm:@felixoid/pi-dream
 At session start, the extension adds one `dream_memory` section to the system prompt:
 
 - every active note in `notes/core/`, in full;
-- every active note for the current project, in full while it fits the budget (16 KB), then as an
+- every active note in `notes/project/` whose `project:` names the current project, in full while it fits the budget (16 KB), then as an
   index of paths;
 - an index of `notes/situational/` notes (path and `when` line) that pi opens when one applies.
 
 The project of a folder is its normalized git remote (`github.com/owner/repo`), else
 `git/<root commit>`, else, outside Git, the top dot folder in `$HOME` (`~/.pi/agent` is `home/.pi`).
+A project note's `project:` holds one key or a list, for repositories that share code or CI.
 
 ## Where things live
 
@@ -53,7 +54,7 @@ The project of a folder is its normalized git remote (`github.com/owner/repo`), 
 <memory>/
   notes/core/<slug>.md
   notes/situational/<slug>.md
-  notes/project/<project key>/<slug>.md
+  notes/project/<slug>.md
   candidates/<host>/<date>-<slug>.md
   rejected/<date>-<slug>.md
 ```

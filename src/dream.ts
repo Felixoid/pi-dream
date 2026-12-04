@@ -543,9 +543,9 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 	switch (candidate.action) {
 		case "new": {
 			if (!note) return "new needs a proposed note";
-			if (note.kind === "project" && ![...ctx.transcripts.values()].some((t) => t.project === note.project)) {
-				return `project ${note.project} is not the project of any dreamed session`;
-			}
+			const dreamed = new Set([...ctx.transcripts.values()].map((t) => t.project));
+			const unknown = note.kind === "project" ? note.projects?.find((p) => !dreamed.has(p)) : undefined;
+			if (unknown) return `project ${unknown} is not the project of any dreamed session`;
 			const path = notePath(note, candidate.target ? basename(candidate.target, ".md") : slug);
 			if (!validNotePath(path)) return `${path} is not a note path under notes/`;
 			if (await ctx.snapshot.read(path)) return `${path} already exists; propose support, revise or merge instead`;
@@ -560,7 +560,7 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			if (!target) return `target ${candidate.target} does not exist`;
 			candidate.targetSha256 = sha256(target.text);
 			if (candidate.action === "revise" && note) {
-				if (notePath(note, basename(candidate.target!, ".md")) !== candidate.target) return `the revised note's kind or project does not match ${candidate.target}`;
+				if (notePath(note, basename(candidate.target!, ".md")) !== candidate.target) return `the revised note's kind does not match ${candidate.target}`;
 				note.seen = unionLines(target.note?.seen ?? [], evidenceSeen);
 			}
 			return undefined;
@@ -577,7 +577,7 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			}
 			const target = candidate.target!;
 			if (!sources.some((s) => s.path === target) && (await ctx.snapshot.read(target))) return `${target} already exists and is not one of the sources`;
-			if (notePath(note, basename(target, ".md")) !== target) return `the merged note's kind or project does not match ${target}`;
+			if (notePath(note, basename(target, ".md")) !== target) return `the merged note's kind does not match ${target}`;
 			candidate.sources = sources;
 			note.seen = unionLines(...seen, evidenceSeen);
 			return undefined;

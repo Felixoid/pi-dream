@@ -131,10 +131,9 @@ const WHEN_PLACEHOLDER = "when this applies";
 /** What the editor starts with when the candidate cannot apply as proposed. */
 function fallbackNote(candidate: Candidate, today: string): Note {
 	if (candidate.note) return { ...candidate.note, seen: unionLines(candidate.note.seen, evidenceSeen(candidate)), updated: today };
-	const { kind, project } = candidate.target ? pathKind(candidate.target) : { kind: "core" as const, project: undefined };
+	const kind = candidate.target ? pathKind(candidate.target) : "core";
 	const note: Note = { kind, status: "active", seen: evidenceSeen(candidate), updated: today, extra: {}, body: `${candidate.rationale}\n` };
 	if (kind !== "core") note.when = WHEN_PLACEHOLDER;
-	if (project) note.project = project;
 	return note;
 }
 
@@ -327,7 +326,7 @@ class Review {
 		const state = await assess(this.r.memoryRoot, c);
 		const note = edited?.note ?? resultNote(c, state.currents, this.r.today);
 		if (!note) return this.refuse(`${target} is not a valid note`);
-		if (notePath(note, basename(target, ".md")) !== target) return this.refuse(`the note's kind or project does not match ${target}`);
+		if (notePath(note, basename(target, ".md")) !== target) return this.refuse(`the note's kind does not match ${target}`);
 		const text = edited?.text ?? serializeNote(note);
 		if (c.action === "new") {
 			try {

@@ -5,15 +5,16 @@ import { dirname, join } from "node:path";
 import { batchEntries, readCoverage } from "../src/dream.ts";
 import { createDreamExtension } from "../src/extension.ts";
 import { parseCandidate, sha256 } from "../src/format.ts";
-import { confirmYes, fakeCtx, fakePi, tempRoot, type WorkerPlan, writePlanWorker, writeSession } from "./helpers.ts";
+import { confirmYes, fakeCtx, fakePi, gitRepo, tempRoot, type WorkerPlan, writePlanWorker, writeSession } from "./helpers.ts";
 
 const NOW = () => new Date("2026-12-02T12:00:00Z");
 const EVIDENCE = `evidence:\n  - "x 1999-01-01 {sid} {eid}: the user asked for a simpler approach"`;
 const CORE_NOTE = "---\nkind: core\nstatus: active\n---\nStep back when patches pile up.\n";
 const newCandidate = (body = CORE_NOTE) => `---\naction: new\n${EVIDENCE}\nrationale: A redirect flipped the approach.\n---\n${body}`;
 
-function setup(options: { plan?: WorkerPlan; config?: Record<string, unknown>; sessions?: number } = {}) {
+function setup(options: { plan?: WorkerPlan; config?: Record<string, unknown>; sessions?: number; remote?: string } = {}) {
 	const root = tempRoot();
+	const sessionCwd = options.remote ? gitRepo(join(root, "repo"), options.remote) : root;
 	const agentDir = join(root, "agent");
 	const memoryRoot = join(root, "memory");
 	const planFile = join(root, "plan.json");
@@ -26,7 +27,7 @@ function setup(options: { plan?: WorkerPlan; config?: Record<string, unknown>; s
 	for (let n = 1; n <= (options.sessions ?? 1); n++) {
 		const file = writeSession(join(agentDir, "sessions", "--w--", `s${n}.jsonl`), {
 			id: `5e550000-0000-0000-0000-00000000000${n}`,
-			cwd: root,
+			cwd: sessionCwd,
 			timestamp: `2026-12-0${n}T10:00:00.000Z`,
 			entries: [
 				{ id: `u${n}000001`, role: "user", text: "isn't this getting too complex for what it does" },
@@ -192,6 +193,19 @@ test("support, revise, retire and merge must name notes that exist in the snapsh
 	assert.ok(merged.ok);
 	assert.ok(merged.candidate.sources?.every((s) => s.sha256?.length === 64));
 	assert.deepEqual(merged.candidate.note?.seen, ["h1 2026-10-01 s1", "h2 2026-10-02 s2", "mc-fel 2026-12-01 5e550000-0000-0000-0000-000000000001"]);
+});
+
+test("a new project note must name only projects of dreamed sessions", async () => {
+	const projectNote = (projects: string) => newCandidate(`---\nkind: project\nproject: [${projects}]\nwhen: building\n---\nBuild with make.\n`);
+	const files = { "known.md": projectNote("github.com/a/b"), "unknown.md": projectNote("github.com/a/b, github.com/x/y") };
+	const t = setup({ plan: { files }, remote: "https://github.com/a/b" });
+	await t.start();
+	await t.run();
+	assert.deepEqual(t.candidates(), ["2026-12-02-known.md"]);
+	assert.match(t.messages(), /unknown\.md: .*github\.com\/x\/y is not the project of any dreamed session/);
+	const filed = parseCandidate(readFileSync(join(t.memoryRoot, "candidates", "mc-fel", "2026-12-02-known.md"), "utf8"));
+	assert.ok(filed.ok);
+	assert.equal(filed.candidate.target, "notes/project/known.md");
 });
 
 test("a worker that exits non-zero files nothing, leaves the sessions undreamed, and shows its log path", async () => {

@@ -61,8 +61,7 @@ test("a lesson dreamed on host A and confirmed on host B reaches both hosts' ses
 
 	const core = readdirSync(join(memoryRoot, "notes", "core"));
 	assert.equal(core.length, 1);
-	const projectDir = join(memoryRoot, "notes", "project", "github.com", "felixoid", "demo");
-	assert.equal(readdirSync(projectDir).length, 1);
+	assert.equal(readdirSync(join(memoryRoot, "notes", "project")).length, 1);
 	assert.deepEqual(readdirSync(join(memoryRoot, "candidates", "host-a")), []);
 
 	const nextA = await startSession(a, repo);

@@ -12,7 +12,8 @@ export type CandidateAction = (typeof CANDIDATE_ACTIONS)[number];
 
 export interface Note {
 	kind: NoteKind;
-	project?: string;
+	/** Repositories a project note applies to; serialized as `project:`, a single key or a list. */
+	projects?: string[];
 	when?: string;
 	status: NoteStatus;
 	seen: string[];
@@ -98,6 +99,16 @@ function stringList(value: unknown, field: string): string[] | string {
 	return items as string[];
 }
 
+/** `project:` holds one key or a list; returns the normalized keys or an error. */
+function parseProjects(value: unknown): string[] | string {
+	if (value === undefined) return [];
+	const raw = Array.isArray(value) ? value.map(asString) : [asString(value)];
+	if (raw.some((p) => p === undefined)) return "project: expected a project key or a list of them";
+	const projects = [...new Set((raw as string[]).map(normalizeRemote))];
+	const invalid = projects.find((p) => !validProjectKey(p));
+	return invalid ? `project: ${invalid} is not a valid project key` : projects;
+}
+
 export function parseNote(text: string): Parsed<"note", Note> {
 	const split = splitFrontmatter(text);
 	if ("error" in split) return { ok: false, error: split.error };
@@ -106,15 +117,15 @@ export function parseNote(text: string): Parsed<"note", Note> {
 	if (!NOTE_KINDS.includes(kind as NoteKind)) return { ok: false, error: `kind: expected one of ${NOTE_KINDS.join(", ")}` };
 	const status = data.status ?? "active";
 	if (!NOTE_STATUSES.includes(status as NoteStatus)) return { ok: false, error: `status: expected active or retired, got ${String(status)}` };
-	const projectRaw = asString(data.project);
-	if (kind === "project" && !projectRaw) return { ok: false, error: "project: required for project notes" };
-	if (projectRaw && !validProjectKey(normalizeRemote(projectRaw))) return { ok: false, error: `project: ${projectRaw} is not a valid project key` };
+	const projects = parseProjects(data.project);
+	if (typeof projects === "string") return { ok: false, error: projects };
+	if (kind === "project" && projects.length === 0) return { ok: false, error: "project: required for project notes" };
 	const when = asString(data.when);
 	if ((kind === "situational" || kind === "project") && !when) return { ok: false, error: `when: required for ${String(kind)} notes` };
 	const seen = stringList(data.seen, "seen");
 	if (typeof seen === "string") return { ok: false, error: seen };
 	const note: Note = { kind: kind as NoteKind, status: status as NoteStatus, seen, extra: {}, body };
-	if (projectRaw) note.project = normalizeRemote(projectRaw);
+	if (projects.length > 0) note.projects = projects;
 	if (when) note.when = when;
 	const updated = asString(data.updated);
 	if (updated) note.updated = updated;
@@ -124,7 +135,7 @@ export function parseNote(text: string): Parsed<"note", Note> {
 
 export function serializeNote(note: Note): string {
 	const data: Record<string, unknown> = { kind: note.kind };
-	if (note.project) data.project = note.project;
+	if (note.projects?.length) data.project = note.projects.length === 1 ? note.projects[0] : note.projects;
 	if (note.when) data.when = note.when;
 	data.status = note.status;
 	if (note.seen.length > 0) data.seen = note.seen;
@@ -133,7 +144,7 @@ export function serializeNote(note: Note): string {
 	return `---\n${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n---\n${note.body}`;
 }
 
-/** Project keys become folders under notes/project/, so every segment must be a plain name. */
+/** A project key is a normalized remote or home-relative folder, so every segment must be a plain name. */
 export function validProjectKey(key: string): boolean {
 	return !key.includes("\\") && key.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
@@ -143,16 +154,14 @@ export function validNotePath(path: string): boolean {
 	return /^notes\/[^\0]+\.md$/.test(path) && !path.split("/").some((part) => part === ".." || part === "." || part === "");
 }
 
-export function notePath(note: Pick<Note, "kind" | "project">, slug: string): string {
-	return note.kind === "project" ? `notes/project/${note.project}/${slug}.md` : `notes/${note.kind}/${slug}.md`;
+export function notePath(note: Pick<Note, "kind">, slug: string): string {
+	return `notes/${note.kind}/${slug}.md`;
 }
 
-/** The kind and project a note path implies; the inverse of notePath. */
-export function pathKind(path: string): Pick<Note, "kind" | "project"> {
-	const parts = path.split("/");
-	const folder = parts[1];
-	if (folder === "project") return { kind: "project", project: parts.slice(2, -1).join("/") };
-	return { kind: folder === "situational" ? "situational" : "core" };
+/** The kind a note path implies; the inverse of notePath. */
+export function pathKind(path: string): NoteKind {
+	const folder = path.split("/")[1];
+	return folder === "project" || folder === "situational" ? folder : "core";
 }
 
 export function formatEvidence(e: Evidence): string {

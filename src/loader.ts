@@ -16,13 +16,9 @@ export async function readMemory(memoryRoot: string, projectKey: string | undefi
 	const warnings = [...core.warnings, ...situational.warnings];
 	let projectNotes: NoteFile[] = [];
 	if (projectKey) {
-		const read = await readNotes(memoryRoot, `notes/project/${projectKey}`);
+		const read = await readNotes(memoryRoot, "notes/project");
 		warnings.push(...read.warnings);
-		projectNotes = read.notes.filter((f) => {
-			if (f.note.project === projectKey) return true;
-			warnings.push(`${f.path}: skipped, its project ${f.note.project} does not match the folder`);
-			return false;
-		});
+		projectNotes = read.notes.filter((f) => f.note.projects?.includes(projectKey));
 	}
 	const memory: Memory = { core: active(core.notes), project: active(projectNotes), situational: active(situational.notes), warnings };
 	if (projectKey) memory.projectKey = projectKey;

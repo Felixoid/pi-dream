@@ -47,17 +47,30 @@ test("active core notes load in full and retired ones do not", async () => {
 test("only project notes for the cwd's origin remote load", async () => {
 	const t = setup();
 	const repo = gitRepo(join(t.root, "ch"), "git@github.com:ClickHouse/ClickHouse.git");
-	t.note("notes/project/github.com/clickhouse/clickhouse/locks.md", "kind: project\nproject: github.com/clickhouse/clickhouse\nwhen: locks", "Wait after the pipeline is gone.");
-	t.note("notes/project/github.com/other/repo/x.md", "kind: project\nproject: github.com/other/repo\nwhen: other", "Other repository lesson.");
+	t.note("notes/project/locks.md", "kind: project\nproject: github.com/clickhouse/clickhouse\nwhen: locks", "Wait after the pipeline is gone.");
+	t.note("notes/project/x.md", "kind: project\nproject: github.com/other/repo\nwhen: other", "Other repository lesson.");
 	const prompt = await (await t.start(repo)).prompt();
 	assert.match(prompt, /Wait after the pipeline is gone\./);
 	assert.doesNotMatch(prompt, /Other repository lesson/);
 });
 
+test("a project note naming several repositories loads in each of them", async () => {
+	const t = setup();
+	t.note("notes/project/ci.md", "kind: project\nproject:\n  - github.com/clickhouse/clickhouse\n  - github.com/clickhouse/clickhouse-private\nwhen: ci", "Shared CI lesson.");
+	for (const [dir, remote, loads] of [
+		["ch", "git@github.com:ClickHouse/ClickHouse.git", true],
+		["chp", "git@github.com:ClickHouse/ClickHouse-private.git", true],
+		["other", "https://github.com/other/repo", false],
+	] as const) {
+		const prompt = await (await t.start(gitRepo(join(t.root, dir), remote))).prompt();
+		assert.equal(/Shared CI lesson\./.test(prompt), loads, dir);
+	}
+});
+
 test("a cwd outside Git, or a repository without origin, loads no project notes and does not fail", async () => {
 	const t = setup();
 	t.note("notes/core/one.md", "kind: core", "Core lesson.");
-	t.note("notes/project/github.com/a/b/x.md", "kind: project\nproject: github.com/a/b\nwhen: w", "Project lesson.");
+	t.note("notes/project/x.md", "kind: project\nproject: github.com/a/b\nwhen: w", "Project lesson.");
 	for (const cwd of [join(t.root, "plain"), gitRepo(join(t.root, "no-origin"))]) {
 		mkdirSync(cwd, { recursive: true });
 		const { session, prompt } = await t.start(cwd);
@@ -80,15 +93,15 @@ test("over the budget, core comes first, project notes become an index, and one 
 	const t = setup({ budgetBytes: 600 });
 	const repo = gitRepo(join(t.root, "r"), "https://github.com/a/b");
 	t.note("notes/core/big.md", "kind: core", `Core lesson. ${"c".repeat(300)}`);
-	t.note("notes/project/github.com/a/b/p1.md", "kind: project\nproject: github.com/a/b\nwhen: first case", `Project one. ${"p".repeat(300)}`);
-	t.note("notes/project/github.com/a/b/p2.md", "kind: project\nproject: github.com/a/b\nwhen: second case", `Project two. ${"q".repeat(300)}`);
+	t.note("notes/project/p1.md", "kind: project\nproject: github.com/a/b\nwhen: first case", `Project one. ${"p".repeat(300)}`);
+	t.note("notes/project/p2.md", "kind: project\nproject: github.com/a/b\nwhen: second case", `Project two. ${"q".repeat(300)}`);
 	const { session, prompt } = await t.start(repo);
 	const text = await prompt();
 	assert.match(text, /Core lesson\./);
 	assert.ok(text.indexOf("Core lesson.") < text.indexOf("first case"));
 	assert.doesNotMatch(text, /Project one\.|Project two\./);
-	assert.ok(text.includes(`${join(t.memoryRoot, "notes/project/github.com/a/b/p1.md")}: first case`));
-	assert.ok(text.includes(`${join(t.memoryRoot, "notes/project/github.com/a/b/p2.md")}: second case`));
+	assert.ok(text.includes(`${join(t.memoryRoot, "notes/project/p1.md")}: first case`));
+	assert.ok(text.includes(`${join(t.memoryRoot, "notes/project/p2.md")}: second case`));
 	assert.equal(session.notifications.length, 1);
 	assert.match(session.notifications[0]!.message, /budget/);
 	assert.match(session.notifications[0]!.message, /p1\.md/);

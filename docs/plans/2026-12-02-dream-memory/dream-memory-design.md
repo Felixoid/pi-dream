@@ -67,13 +67,13 @@ Notes and candidates are Markdown files with YAML frontmatter that the extension
 and validates.
 
 A note lives at `notes/core/<slug>.md`, `notes/situational/<slug>.md` or
-`notes/project/<remote>/<slug>.md`, where `<remote>` is the normalized origin remote
-(for example `notes/project/github.com/clickhouse/clickhouse/<slug>.md`):
+`notes/project/<slug>.md`. A project note names its repositories in `project:`, one normalized
+origin remote or a list of them, so a lesson about repositories that share CI is one note:
 
 ```markdown
 ---
 kind: core | situational | project
-project: github.com/clickhouse/clickhouse   # project notes only
+project: github.com/clickhouse/clickhouse   # project notes only; a list for several
 when: one line saying when this applies      # situational and project notes
 status: active | retired
 seen:
@@ -274,7 +274,7 @@ and the rationale, then asks: approve, edit, reject or skip.
 - Given an empty memory root and two completed sessions on host A, and a fake worker
   (through `PI_DREAM_WORKER_COMMAND`) that proposes one `core` note and one `project`
   note citing real entry IDs, When `/dream` runs and `/dream-review` approves both, Then
-  `notes/core/` and the matching `notes/project/...` folder hold the notes, `candidates/`
+  `notes/core/` and `notes/project/` hold the notes, `candidates/`
   is empty, a new session in that repository has both note bodies in its system prompt,
   and `/dream` offers no sessions.
 - Given that memory root synced to host B with its own completed session, When host B's
@@ -316,7 +316,7 @@ reach every host, without sending session contents anywhere.
 ~/Nextcloud/pi-memory/            synced
   notes/core/<slug>.md
   notes/situational/<slug>.md
-  notes/project/<remote>/<slug>.md
+  notes/project/<slug>.md
   candidates/<host>/<date>-<slug>.md
   rejected/<date>-<slug>.md
 
