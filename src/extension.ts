@@ -95,10 +95,15 @@ function choose(flag: string | undefined, configured: string | undefined, fallba
 	return fallback;
 }
 
-function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: Chosen, keepDigests: boolean): string {
+/** Sessions changed within `minIdleMinutes` are probably still in use. */
+function activeLine(active: number, config: DreamConfig): string {
+	return `${active} active session${active === 1 ? "" : "s"} (changed in the last ${config.minIdleMinutes} minutes) wait until idle`;
+}
+
+function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: Chosen, keepDigests: boolean, active: number): string {
 	const n = plan.entries.length;
 	const count = `${n} new session${n === 1 ? "" : "s"} (${kilobytes(plan.bytes)} of transcripts)`;
-	const waiting = plan.waiting > 0 ? `; ${plan.waiting} more wait for the next dream` : "";
+	const waiting = (plan.waiting > 0 ? `; ${plan.waiting} more wait for the next dream` : "") + (active > 0 ? `; ${activeLine(active, config)}` : "");
 	const sessions = plan.entries.map(({ transcript: t }) => `- ${t.date} ${t.project ?? t.cwd ?? t.sessionId} (${kilobytes(Buffer.byteLength(t.text))})`);
 	return [
 		`${count}${waiting}`,
@@ -265,18 +270,22 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		const { state, warning } = await loadState(stateFile);
 		if (warning) tell(ctx, `pi-dream: ${warning}`, "warning");
 		let plan: DreamPlan;
+		let active = 0;
 		try {
 			const eligible = await eligibleSessions(cfg.sessionsDir, state, ctx.sessionManager.getSessionFile(), cfg.skipSessionNamePrefixes);
-			if (eligible.length === 0) {
-				tell(ctx, "pi-dream: no new sessions to dream over.");
+			const cutoff = now().getTime() - cfg.minIdleMinutes * 60_000;
+			const idle = eligible.filter((s) => s.mtimeMs <= cutoff);
+			active = eligible.length - idle.length;
+			if (idle.length === 0) {
+				tell(ctx, active > 0 ? `pi-dream: no idle sessions to dream over; ${activeLine(active, cfg)}.` : "pi-dream: no new sessions to dream over.");
 				return false;
 			}
-			plan = await prepareDream(cfg, eligible, now(), args.tooling ? { tooling: args.tooling } : {});
+			plan = await prepareDream(cfg, idle, now(), args.tooling ? { tooling: args.tooling } : {});
 		} catch (error) {
 			tell(ctx, `pi-dream: could not prepare the dream: ${(error as Error).message}`, "error");
 			return false;
 		}
-		const ok = ctx.hasUI && (await ctx.ui.confirm("Start a dream?", preview(plan, cfg, model, thinking, keepDigests)));
+		const ok = ctx.hasUI && (await ctx.ui.confirm("Start a dream?", preview(plan, cfg, model, thinking, keepDigests, active)));
 		if (!ok) {
 			await discardRun(plan);
 			tell(ctx, "pi-dream: dream not started.");

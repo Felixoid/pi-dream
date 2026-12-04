@@ -18,6 +18,8 @@ export const NUMERIC_DEFAULTS = {
 	/** Transcript bytes per digest worker; about a quarter of that in tokens. */
 	digestBatchBytes: 400_000,
 	digestConcurrency: 3,
+	/** A session changed more recently is still in use; dreaming it now would redo it once it grows. */
+	minIdleMinutes: 120,
 };
 export type NumericKey = keyof typeof NUMERIC_DEFAULTS;
 export const NUMERIC_KEYS = Object.keys(NUMERIC_DEFAULTS) as NumericKey[];

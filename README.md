@@ -21,7 +21,9 @@ pi install npm:@felixoid/pi-dream
   all the way through, and write one digest per session; then one synthesis worker reads the
   digests, your notes and your `AGENTS.md` and proposes candidates. Valid candidates land in
   `candidates/<host>/`. The result says how much of the transcripts the workers read; a session
-  without a digest stays new for the next dream.
+  without a digest stays new for the next dream. A session changed in the last `minIdleMinutes`
+  is probably still in use, so it waits until it is idle instead of being dreamed again each time
+  it grows.
   The model is the flag, else `model` in the config, else the session's model; the thinking level
   is the flag, else `thinking` in the config, else pi's default. Arguments, including your models,
   are suggested as you type.
@@ -111,6 +113,7 @@ keeps its 10 newest `seen` lines.
 | `budgetBytes` | 16384 | size of the loaded memory before project notes become an index |
 | `toolResultCap` | 2048 | bytes kept of each tool call and result in a transcript |
 | `maxSessionsPerDream` | 20 | sessions one dream reads, newest first |
+| `minIdleMinutes` | 120 | a session changed more recently waits until it is idle |
 | `maxDreamBytes` | 1572864 | transcript bytes one dream reads; the newest session always fits |
 | `digestBatchBytes` | 400000 | transcript bytes per digest worker |
 | `digestConcurrency` | 3 | digest workers running at once |

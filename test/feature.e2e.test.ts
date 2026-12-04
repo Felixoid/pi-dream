@@ -1,12 +1,17 @@
 // Feature acceptance: two hosts dream over their own sessions and share only reviewed notes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
 import { choose, confirmYes, fakeCtx, fakePi, gitRepo, tempRoot, writeFakeWorker, writeSession } from "./helpers.ts";
 
 const NOW = () => new Date("2026-12-02T12:00:00Z");
+/** Completed sessions: last changed a day before NOW, so they are idle. */
+const completed = (file: string, n: number) => {
+	const t = NOW().getTime() / 1000 - 86_400 + n;
+	utimesSync(file, t, t);
+};
 
 function host(root: string, name: string, worker: string, memoryRoot: string) {
 	const home = join(root, name);
@@ -41,7 +46,7 @@ test("a lesson dreamed on host A and confirmed on host B reaches both hosts' ses
 	// Host A: two completed sessions, an empty memory root.
 	const a = host(root, "host-a", worker, memoryRoot);
 	for (const n of [1, 2]) {
-		writeSession(join(a.agentDir, "sessions", "--repo--", `s${n}.jsonl`), {
+		const file = writeSession(join(a.agentDir, "sessions", "--repo--", `s${n}.jsonl`), {
 			id: `aaaa000${n}-0000-0000-0000-000000000000`,
 			cwd: repo,
 			timestamp: `2026-12-0${n}T10:00:00.000Z`,
@@ -50,6 +55,7 @@ test("a lesson dreamed on host A and confirmed on host B reaches both hosts' ses
 				{ id: `a${n}000002`, role: "assistant", text: "Sure." },
 			],
 		});
+		completed(file, n);
 	}
 	const hostA = await startSession(a, repo);
 	hostA.session.respond.push(confirmYes);
@@ -75,7 +81,7 @@ test("a lesson dreamed on host A and confirmed on host B reaches both hosts' ses
 
 	// Host B: the memory root has synced; one completed session of its own.
 	const b = host(root, "host-b", worker, memoryRoot);
-	writeSession(join(b.agentDir, "sessions", "--repo--", "b1.jsonl"), {
+	const b1 = writeSession(join(b.agentDir, "sessions", "--repo--", "b1.jsonl"), {
 		id: "bbbb0001-0000-0000-0000-000000000000",
 		cwd: repo,
 		timestamp: "2026-12-02T09:00:00.000Z",
@@ -84,6 +90,7 @@ test("a lesson dreamed on host A and confirmed on host B reaches both hosts' ses
 			{ id: "b1000002", role: "assistant", text: "Done." },
 		],
 	});
+	completed(b1, 3);
 	const hostB = await startSession(b, repo);
 	hostB.session.respond.push(confirmYes);
 	await hostB.pi.command("dream", "", hostB.session.ctx);

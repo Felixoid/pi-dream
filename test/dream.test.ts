@@ -8,6 +8,11 @@ import { parseCandidate, sha256 } from "../src/format.ts";
 import { confirmYes, fakeCtx, fakePi, gitRepo, tempRoot, type WorkerPlan, writePlanWorker, writeSession } from "./helpers.ts";
 
 const NOW = () => new Date("2026-12-02T12:00:00Z");
+/** Dates a session file a day before NOW, so it counts as idle; `n` keeps files apart in age. */
+const idleSince = (file: string, n: number) => {
+	const t = NOW().getTime() / 1000 - 86_400 + n;
+	utimesSync(file, t, t);
+};
 const EVIDENCE = `evidence:\n  - "x 1999-01-01 {sid} {eid}: the user asked for a simpler approach"`;
 const CORE_NOTE = "---\nkind: core\nstatus: active\n---\nStep back when patches pile up.\n";
 const newCandidate = (body = CORE_NOTE) => `---\naction: new\n${EVIDENCE}\nrationale: A redirect flipped the approach.\n---\n${body}`;
@@ -34,8 +39,7 @@ function setup(options: { plan?: WorkerPlan; config?: Record<string, unknown>; s
 				{ id: `a${n}000002`, role: "assistant", text: "Yes, waiting until after the pipeline is destroyed removes the whole class of lock bugs." },
 			],
 		});
-		const t = Date.now() / 1000 - 1000 + n;
-		utimesSync(file, t, t);
+		idleSince(file, n);
 		sessions.push(file);
 	}
 	const env = { PI_DREAM_MEMORY: memoryRoot, PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writePlanWorker(root)}`, FAKE_PLAN: planFile };
@@ -408,6 +412,7 @@ test("model and thinking: a flag beats config.json, which beats the session; the
 
 	rmSync(join(t.agentDir, "dreams", "runs"), { recursive: true, force: true });
 	writeFileSync(join(t.sessions[0]!), readFileSync(t.sessions[0]!, "utf8") + "\n");
+	idleSince(t.sessions[0]!, 10);
 	await t.run("--model flag/model --thinking xhigh");
 	args = argv();
 	assert.equal(args[args.indexOf("--model") + 1], "flag/model");
@@ -598,4 +603,22 @@ test("tooling ideas: the worker gets the tooling inventory and ideas/, and an id
 	assert.ok(parsed.ok);
 	assert.equal(parsed.candidate.idea?.name, "writing-tests");
 	assert.ok(!existsSync(join(runDir!, "ideas")), "the ideas copy is scrubbed");
+});
+
+test("idle: a session changed within minIdleMinutes waits, and the preview says so", async () => {
+	const t = setup({ plan: {}, sessions: 2, config: { minIdleMinutes: 30 } });
+	const recent = NOW().getTime() / 1000 - 10 * 60;
+	utimesSync(t.sessions[1]!, recent, recent);
+	await t.start();
+	await t.run();
+	const dialog = t.session.dialogs[0];
+	assert.equal(dialog?.method, "confirm");
+	assert.match(dialog.method === "confirm" ? dialog.message : "", /1 new session .*; 1 active session \(changed in the last 30 minutes\) wait until idle/);
+	const [runDir] = t.runDirs();
+	assert.deepEqual(digestRuns(runDir!).flatMap((b) => b.sessions), ["5e550000-0000-0000-0000-000000000001"]);
+	rmSync(join(t.agentDir, "dreams", "runs"), { recursive: true, force: true });
+	await t.run("", []);
+	assert.equal(t.session.dialogs.length, 1, "no second confirmation while the only new session is active");
+	assert.match(t.messages(), /no idle sessions to dream over; 1 active session \(changed in the last 30 minutes\) wait until idle\./);
+	assert.deepEqual(t.runDirs(), []);
 });
