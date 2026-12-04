@@ -1,0 +1,263 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+type Handler = (event: any, ctx: any) => unknown;
+
+export interface FakePi {
+	api: any;
+	commands: Map<string, { handler: (args: string, ctx: any) => Promise<void> | void }>;
+	emit(event: string, payload: any, ctx: any): Promise<unknown[]>;
+	command(name: string, args: string, ctx: any): Promise<void>;
+}
+
+export function fakePi(): FakePi {
+	const handlers = new Map<string, Handler[]>();
+	const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> | void }>();
+	const api = {
+		on(event: string, handler: Handler) {
+			const list = handlers.get(event) ?? [];
+			list.push(handler);
+			handlers.set(event, list);
+			return () => {};
+		},
+		registerCommand(name: string, options: { handler: (args: string, ctx: any) => Promise<void> | void }) {
+			commands.set(name, options);
+		},
+		getCommands: () => [],
+		getAllTools: () => [],
+		getSettings: () => ({}),
+	};
+	return {
+		api,
+		commands,
+		async emit(event, payload, ctx) {
+			const results = [];
+			for (const handler of handlers.get(event) ?? []) results.push(await handler({ type: event, ...payload }, ctx));
+			return results;
+		},
+		async command(name, args, ctx) {
+			const command = commands.get(name);
+			if (!command) throw new Error(`no command /${name}`);
+			await command.handler(args, ctx);
+		},
+	};
+}
+
+export type Dialog =
+	| { method: "select"; title: string; options: string[] }
+	| { method: "confirm"; title: string; message: string }
+	| { method: "input"; title: string }
+	| { method: "editor"; title: string; prefill: string };
+
+export type Responder = (dialog: Dialog) => unknown;
+
+export interface FakeCtx {
+	ctx: any;
+	notifications: Array<{ message: string; level: string }>;
+	dialogs: Dialog[];
+	respond: Responder[];
+	/** What extensions put in the input editor with setEditorText. */
+	editorText: string[];
+}
+
+export function fakeCtx(options: { cwd: string; sessionFile?: string; respond?: Responder[] }): FakeCtx {
+	const notifications: Array<{ message: string; level: string }> = [];
+	const dialogs: Dialog[] = [];
+	const editorText: string[] = [];
+	const respond = options.respond ?? [];
+	const answer = (dialog: Dialog) => {
+		dialogs.push(dialog);
+		const next = respond.shift();
+		if (!next) throw new Error(`unexpected dialog: ${dialog.method} ${dialog.title}`);
+		return next(dialog);
+	};
+	const ctx = {
+		cwd: options.cwd,
+		hasUI: true,
+		mode: "tui",
+		model: { provider: "test", id: "model" },
+		scopedModels: [],
+		modelRegistry: {
+			getAvailable: () => [
+				{ provider: "test", id: "model", name: "Test model" },
+				{ provider: "anthropic", id: "claude-x", name: "Claude X" },
+			],
+		},
+		sessionManager: { getSessionFile: () => options.sessionFile },
+		ui: {
+			notify: (message: string, level = "info") => notifications.push({ message, level }),
+			setStatus: () => {},
+			setWidget: () => {},
+			select: async (title: string, opts: string[]) => answer({ method: "select", title, options: opts }),
+			confirm: async (title: string, message: string) => answer({ method: "confirm", title, message }),
+			input: async (title: string) => answer({ method: "input", title }),
+			editor: async (title: string, prefill = "") => answer({ method: "editor", title, prefill }),
+			setEditorText: (text: string) => editorText.push(text),
+		},
+	};
+	return { ctx, notifications, dialogs, respond, editorText };
+}
+
+export const choose = (label: string): Responder => (dialog) => {
+	if (dialog.method !== "select") throw new Error(`expected select, got ${dialog.method}: ${dialog.title}`);
+	const option = dialog.options.find((o) => o.startsWith(label));
+	if (!option) throw new Error(`no option ${label} in ${dialog.options.join(", ")}`);
+	return option;
+};
+export const confirmYes: Responder = (dialog) => {
+	if (dialog.method !== "confirm") throw new Error(`expected confirm, got ${dialog.method}: ${dialog.title}`);
+	return true;
+};
+
+export function tempRoot(): string {
+	return mkdtempSync(join(tmpdir(), "pi-dream-test-"));
+}
+
+export function gitRepo(path: string, remote?: string): string {
+	mkdirSync(path, { recursive: true });
+	execFileSync("git", ["init", "-q", path]);
+	if (remote) execFileSync("git", ["-C", path, "remote", "add", "origin", remote]);
+	return path;
+}
+
+export interface SessionEntrySpec {
+	id: string;
+	role?: "user" | "assistant" | "toolResult";
+	text?: string;
+	type?: "message" | "compaction" | "branch_summary";
+	summary?: string;
+	toolCall?: { name: string; arguments: Record<string, unknown> };
+	toolName?: string;
+}
+
+export function writeSession(
+	file: string,
+	session: { id: string; cwd: string; timestamp: string; entries: SessionEntrySpec[] },
+): string {
+	mkdirSync(dirname(file), { recursive: true });
+	const lines: unknown[] = [{ type: "session", version: 3, id: session.id, timestamp: session.timestamp, cwd: session.cwd }];
+	let parentId: string | null = null;
+	for (const spec of session.entries) {
+		const base = { id: spec.id, parentId, timestamp: session.timestamp };
+		parentId = spec.id;
+		if (spec.type === "compaction") {
+			lines.push({ ...base, type: "compaction", summary: spec.summary, firstKeptEntryId: spec.id, tokensBefore: 1 });
+		} else if (spec.type === "branch_summary") {
+			lines.push({ ...base, type: "branch_summary", fromId: spec.id, summary: spec.summary });
+		} else if (spec.role === "toolResult") {
+			lines.push({
+				...base,
+				type: "message",
+				message: { role: "toolResult", toolCallId: "c1", toolName: spec.toolName ?? "bash", content: [{ type: "text", text: spec.text ?? "" }], isError: false, timestamp: 0 },
+			});
+		} else if (spec.role === "assistant") {
+			const content: unknown[] = [];
+			if (spec.text) content.push({ type: "text", text: spec.text });
+			if (spec.toolCall) content.push({ type: "toolCall", id: "c1", name: spec.toolCall.name, arguments: spec.toolCall.arguments });
+			lines.push({ ...base, type: "message", message: { role: "assistant", content, timestamp: 0 } });
+		} else {
+			lines.push({ ...base, type: "message", message: { role: "user", content: [{ type: "text", text: spec.text ?? "" }], timestamp: 0 } });
+		}
+	}
+	writeFileSync(file, lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+	return file;
+}
+
+/**
+ * Shared start of the fake workers: answers --list-models from FAKE_MODELS, and in the digest phase
+ * writes one digest per transcript its prompt names. FAKE_PLAN's \`digest\` can skip sessions, fail
+ * the batch or sleep. Each digest run is logged to fake-digests.jsonl in the run folder.
+ */
+const FAKE_PRELUDE = `import { appendFileSync as fakeAppend, existsSync as fakeExists, readFileSync as fakeRead, writeFileSync as fakeWrite } from "node:fs";
+import { join as fakeJoin } from "node:path";
+if (process.argv.includes("--list-models")) {
+  console.log("provider  model  context");
+  for (const row of (process.env.FAKE_MODELS ?? "test model,anthropic claude-x,config model,flag model").split(",")) console.log(row);
+  process.exit(0);
+}
+if (process.env.PI_DREAM_PHASE === "digest") {
+  const digest = process.env.FAKE_PLAN ? (JSON.parse(fakeRead(process.env.FAKE_PLAN, "utf8")).digest ?? {}) : {};
+  const prompt = fakeRead(process.argv[process.argv.indexOf("--append-system-prompt") + 1], "utf8");
+  const sessions = [...prompt.matchAll(/^- transcripts\\/(\\S+)\\.md/gm)].map((m) => m[1]);
+  fakeAppend(fakeJoin(process.env.PI_DREAM_RUN, "fake-digests.jsonl"), JSON.stringify({ argv: process.argv.slice(2), sessions }) + "\\n");
+  if (digest.sleepMs) await new Promise((r) => setTimeout(r, digest.sleepMs));
+  if (digest.exitCode) process.exit(digest.exitCode);
+  for (const id of sessions) if (!(digest.skip ?? []).includes(id)) fakeWrite(fakeJoin(process.env.PI_DREAM_OUT, id + ".md"), "---\\nsession: " + id + "\\n---\\n## Turning points\\n- none\\n");
+  console.log("fake digest done");
+  process.exit(0);
+}
+`;
+
+/**
+ * A stand-in for the dream worker. With no core note in the snapshot it proposes a new core note
+ * and, when the transcript names a project, a new project note; otherwise it supports the first
+ * core note it finds.
+ */
+export function writeFakeWorker(dir: string): string {
+	const path = join(dir, "fake-worker.mjs");
+	writeFileSync(
+		path,
+		`import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+${FAKE_PRELUDE}const run = process.env.PI_DREAM_RUN;
+const out = process.env.PI_DREAM_OUT;
+const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md"));
+const text = readFileSync(join(run, "transcripts", transcripts[0]), "utf8");
+const marker = text.match(/^### (\\S+) (\\S+) user$/m);
+const project = text.match(/^project: (\\S+)$/m)?.[1];
+const evidence = \`  - "somewhere 1999-01-01 \${marker[1]} \${marker[2]}: the user steered toward simpler wording"\`;
+const coreDir = join(run, "notes", "core");
+const existing = existsSync(coreDir) ? readdirSync(coreDir).filter((n) => n.endsWith(".md")) : [];
+if (existing.length > 0) {
+  writeFileSync(join(out, "support-plain-words.md"), \`---\\naction: support\\ntarget: notes/core/\${existing[0]}\\nevidence:\\n\${evidence}\\nrationale: Seen again on another host.\\n---\\n\`);
+} else {
+  writeFileSync(join(out, "plain-words.md"), \`---\\naction: new\\nevidence:\\n\${evidence}\\nrationale: A redirect toward plain wording.\\n---\\n---\\nkind: core\\nstatus: active\\nupdated: 2026-12-02\\n---\\nKeep replies short and plain.\\n\`);
+  if (project) {
+    writeFileSync(join(out, "demo-build.md"), \`---\\naction: new\\nevidence:\\n\${evidence}\\nrationale: A repository quirk.\\n---\\n---\\nkind: project\\nproject: \${project}\\nwhen: building the demo repository\\nstatus: active\\nupdated: 2026-12-02\\n---\\nThe demo builds with make, never with npm.\\n\`);
+  }
+}
+`,
+	);
+	return path;
+}
+
+export interface WorkerPlan {
+	/** The digest phase: sessions to leave without a digest, a failing exit code, a delay. */
+	digest?: { skip?: string[]; exitCode?: number; sleepMs?: number };
+	/** Output file name to content; {sid} and {eid} become the first user entry's session and entry IDs. */
+	files?: Record<string, string>;
+	exitCode?: number;
+	sleepMs?: number;
+}
+
+/**
+ * A scriptable stand-in for the dream worker, driven by the JSON plan at FAKE_PLAN. It records its
+ * argv and environment in the run folder so tests can check how it was started.
+ */
+export function writePlanWorker(dir: string): string {
+	const path = join(dir, "plan-worker.mjs");
+	writeFileSync(
+		path,
+		`import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+${FAKE_PRELUDE}const run = process.env.PI_DREAM_RUN;
+const out = process.env.PI_DREAM_OUT;
+const contextDir = join(run, "context");
+const context = Object.fromEntries((fakeExists(contextDir) ? readdirSync(contextDir) : []).map((n) => [n, readFileSync(join(contextDir, n), "utf8")]));
+writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts: readdirSync(join(run, "transcripts")).sort(), context }));
+const plan = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8"));
+const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md")).sort();
+const text = transcripts.map((n) => readFileSync(join(run, "transcripts", n), "utf8")).join("\\n");
+const marker = text.match(/^### (\\S+) (\\S+) user$/m) ?? [];
+for (const [name, content] of Object.entries(plan.files ?? {})) {
+  writeFileSync(join(out, name), content.replaceAll("{sid}", marker[1]).replaceAll("{eid}", marker[2]));
+}
+console.log("fake worker done");
+if (plan.sleepMs) await new Promise((r) => setTimeout(r, plan.sleepMs));
+process.exit(plan.exitCode ?? 0);
+`,
+	);
+	return path;
+}

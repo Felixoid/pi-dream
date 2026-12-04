@@ -1,0 +1,9 @@
+extends: default
+rules:
+  # Workflow shell steps read better unwrapped.
+  line-length:
+    max: 120
+  document-start: disable
+  # GitHub Actions uses a bare `on:` key.
+  truthy:
+    check-keys: false
