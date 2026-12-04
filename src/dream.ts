@@ -4,7 +4,7 @@ import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promi
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DreamConfig } from "./config.ts";
-import { type NoteText, readNoteFile, writeUnique } from "./files.ts";
+import { type NoteText, readNoteFile, writeAtomic, writeUnique } from "./files.ts";
 import {
 	type Candidate,
 	type Evidence,
@@ -16,7 +16,8 @@ import {
 	sha256,
 	slugify,
 	stripDatePrefix,
-	unionLines,
+	mergeSeen,
+	serializeNote,
 	validNotePath,
 } from "./format.ts";
 import { digestPrompt, digestTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
@@ -432,6 +433,21 @@ export interface Dropped {
 export interface FilingResult {
 	filed: string[];
 	dropped: Dropped[];
+	/** Notes whose `seen` a support updated directly, without review. */
+	seenAgain: string[];
+}
+
+/**
+ * Applies a support straight to its note: it only adds `seen` lines, so it needs no review. Returns
+ * false when the note changed or vanished since the worker read it; the support is then filed for review.
+ */
+async function applySupport(memoryRoot: string, candidate: Candidate, today: string): Promise<boolean> {
+	const path = join(memoryRoot, candidate.target!);
+	const current = await readNoteFile(path);
+	if (!current?.note || sha256(current.text) !== candidate.targetSha256) return false;
+	const note = { ...current.note, seen: mergeSeen(current.note.seen, candidate.evidence.map(seenLine)), updated: today };
+	await writeAtomic(path, serializeNote(note));
+	return true;
 }
 
 /** Filing stopped partway; `partial` lists what reached the synced folder before it did. */
@@ -530,7 +546,7 @@ async function validate(text: string, slug: string, ctx: ValidationContext): Pro
 	}
 	candidate.evidence = evidence.filter((e, i) => evidence.findIndex((o) => o.session === e.session && o.entry === e.entry) === i);
 
-	const targetError = await resolveTargets(candidate, slug, unionLines(candidate.evidence.map(seenLine)), ctx);
+	const targetError = await resolveTargets(candidate, slug, mergeSeen(candidate.evidence.map(seenLine)), ctx);
 	if (targetError) return targetError;
 
 	const prose = [candidate.rationale, ...candidate.evidence.map((e) => e.paraphrase), candidate.note?.when ?? "", candidate.note?.body ?? ""].join("\n");
@@ -564,7 +580,7 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			candidate.targetSha256 = sha256(target.text);
 			if (candidate.action === "revise" && note) {
 				if (notePath(note, basename(candidate.target!, ".md")) !== candidate.target) return `the revised note's kind does not match ${candidate.target}`;
-				note.seen = unionLines(target.note?.seen ?? [], evidenceSeen);
+				note.seen = mergeSeen(target.note?.seen ?? [], evidenceSeen);
 			}
 			return undefined;
 		}
@@ -582,7 +598,7 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			if (!sources.some((s) => s.path === target) && (await ctx.snapshot.read(target))) return `${target} already exists and is not one of the sources`;
 			if (notePath(note, basename(target, ".md")) !== target) return `the merged note's kind does not match ${target}`;
 			candidate.sources = sources;
-			note.seen = unionLines(...seen, evidenceSeen);
+			note.seen = mergeSeen(...seen, evidenceSeen);
 			return undefined;
 		}
 	}
@@ -601,7 +617,7 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 		today: localDate(now),
 	};
 	const dir = join(config.memoryRoot, "candidates", config.host);
-	const result: FilingResult = { filed: [], dropped: [] };
+	const result: FilingResult = { filed: [], dropped: [], seenAgain: [] };
 	for (const name of names) {
 		if (result.filed.length >= config.maxCandidatesPerDream) {
 			result.dropped.push({ file: name, reason: `over the limit of ${config.maxCandidatesPerDream} candidates per dream` });
@@ -622,6 +638,10 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 			continue;
 		}
 		try {
+			if (outcome.action === "support" && (await applySupport(config.memoryRoot, outcome, ctx.today))) {
+				result.seenAgain.push(outcome.target!);
+				continue;
+			}
 			const filed = await writeUnique(dir, `${ctx.today}-${slug}`, text);
 			result.filed.push(`candidates/${config.host}/${filed}`);
 		} catch (error) {

@@ -139,15 +139,35 @@ test("the extension fills host, date, target hash and seen lines from what it kn
 		assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
 		return parsed.candidate;
 	};
-	const supported = read("2026-12-02-support.md");
-	assert.equal(supported.targetSha256, sha256(oldNote));
-	assert.deepEqual(
-		supported.evidence.map((e) => `${e.host} ${e.date} ${e.session}`),
-		["mc-fel 2026-12-01 5e550000-0000-0000-0000-000000000001"],
-	);
+	assert.deepEqual(t.candidates(), ["2026-12-02-fresh.md"], "a support is applied, not filed");
+	const updated = readFileSync(join(t.memoryRoot, "notes", "core", "old.md"), "utf8");
+	assert.match(updated, /seen:\n {2}- other 2026-11-01 abc\n {2}- mc-fel 2026-12-01 5e550000-0000-0000-0000-000000000001\n/);
+	assert.match(updated, /updated: 2026-12-02/);
+	assert.match(updated, /Old lesson\./);
+	assert.match(t.messages(), /Seen again, updated without review: notes\/core\/old\.md\./);
 	const fresh = read("2026-12-02-fresh.md");
 	assert.deepEqual(fresh.note?.seen, ["mc-fel 2026-12-01 5e550000-0000-0000-0000-000000000001"]);
 	assert.equal(fresh.note?.updated, "2026-12-02");
+});
+
+test("a support whose note changed while the dream ran is filed for review instead", async () => {
+	const support = `---\naction: support\ntarget: notes/core/old.md\n${EVIDENCE}\nrationale: Seen again.\n---\n`;
+	const t = setup({ plan: { digest: { sleepMs: 400 }, files: { "support.md": support } } });
+	const oldNote = "---\nkind: core\nstatus: active\n---\nOld lesson.\n";
+	t.note("notes/core/old.md", oldNote);
+	await t.start();
+	t.session.respond.push(confirmYes);
+	await t.pi.command("dream", "", t.session.ctx);
+	await new Promise((r) => setTimeout(r, 150));
+	const edited = "---\nkind: core\nstatus: active\n---\nOld lesson, edited on another host.\n";
+	t.note("notes/core/old.md", edited);
+	await t.dream.settled();
+	assert.deepEqual(t.candidates(), ["2026-12-02-support.md"]);
+	const parsed = parseCandidate(readFileSync(join(t.memoryRoot, "candidates", "mc-fel", "2026-12-02-support.md"), "utf8"));
+	assert.ok(parsed.ok);
+	assert.equal(parsed.candidate.targetSha256, sha256(oldNote));
+	assert.equal(readFileSync(join(t.memoryRoot, "notes", "core", "old.md"), "utf8"), edited);
+	assert.doesNotMatch(t.messages(), /Seen again/);
 });
 
 test("candidates that cite unknown sessions or entries, copy 12 words verbatim, or hold a secret are dropped and reported", async () => {

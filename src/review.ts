@@ -15,7 +15,7 @@ import {
 	serializeRejected,
 	sha256,
 	stripDatePrefix,
-	unionLines,
+	mergeSeen,
 	validNotePath,
 } from "./format.ts";
 
@@ -59,7 +59,7 @@ function readCurrent(memoryRoot: string, path: string): Promise<Current | undefi
 }
 
 function evidenceSeen(candidate: Candidate): string[] {
-	return unionLines(candidate.evidence.map(seenLine));
+	return mergeSeen(candidate.evidence.map(seenLine));
 }
 
 /** The paths that must exist for the candidate to apply as proposed. */
@@ -112,15 +112,15 @@ function resultNote(candidate: Candidate, currents: Map<string, Current>, today:
 		case "new":
 			return candidate.note && { ...copy(candidate.note), updated: today };
 		case "support":
-			return current && { ...copy(current), seen: unionLines(current.seen, evidenceSeen(candidate)), updated: today };
+			return current && { ...copy(current), seen: mergeSeen(current.seen, evidenceSeen(candidate)), updated: today };
 		case "retire":
 			return current && { ...copy(current), status: "retired", updated: today };
 		case "revise":
-			return candidate.note && { ...copy(candidate.note), seen: unionLines(candidate.note.seen, current?.seen ?? []), updated: today };
+			return candidate.note && { ...copy(candidate.note), seen: mergeSeen(candidate.note.seen, current?.seen ?? []), updated: today };
 		case "merge": {
 			if (!candidate.note) return undefined;
 			const sourceSeen = (candidate.sources ?? []).map((s) => currents.get(s.path)?.note?.seen ?? []);
-			return { ...copy(candidate.note), seen: unionLines(candidate.note.seen, ...sourceSeen), updated: today };
+			return { ...copy(candidate.note), seen: mergeSeen(candidate.note.seen, ...sourceSeen), updated: today };
 		}
 	}
 }
@@ -130,7 +130,7 @@ const WHEN_PLACEHOLDER = "when this applies";
 
 /** What the editor starts with when the candidate cannot apply as proposed. */
 function fallbackNote(candidate: Candidate, today: string): Note {
-	if (candidate.note) return { ...candidate.note, seen: unionLines(candidate.note.seen, evidenceSeen(candidate)), updated: today };
+	if (candidate.note) return { ...candidate.note, seen: mergeSeen(candidate.note.seen, evidenceSeen(candidate)), updated: today };
 	const kind = candidate.target ? pathKind(candidate.target) : "core";
 	const note: Note = { kind, status: "active", seen: evidenceSeen(candidate), updated: today, extra: {}, body: `${candidate.rationale}\n` };
 	if (kind !== "core") note.when = WHEN_PLACEHOLDER;

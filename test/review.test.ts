@@ -92,7 +92,7 @@ test("approving revise replaces the note and keeps its seen lines; retire marks 
 	const revised = parseNote(t.read("notes/core/a.md"));
 	assert.ok(revised.ok);
 	assert.equal(revised.note.body, "New wording.\n");
-	assert.deepEqual(revised.note.seen, ["mc-fel 2026-12-01 s-1", "h 2026-11-01 s-0"]);
+	assert.deepEqual(revised.note.seen, ["h 2026-11-01 s-0", "mc-fel 2026-12-01 s-1"]);
 	assert.match(selects(s.dialogs)[0]!.title, /-\s*Old wording\.[\s\S]*\+\s*New wording\./);
 	const retired = parseNote(t.read("notes/core/b.md"));
 	assert.ok(retired.ok);

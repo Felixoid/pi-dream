@@ -294,10 +294,11 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				const sessions = plan.entries.filter((e) => digested.has(e.transcript.sessionId)).map((e) => e.session);
 				const { state: latest } = await loadState(stateFile);
 				await markDreamed(stateFile, latest, sessions, plan.id, now());
-				await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped });
+				await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped, seenAgain: filing.seenAgain });
 				const lines = [
 					`pi-dream: filed ${filing.filed.length} candidate${filing.filed.length === 1 ? "" : "s"} in candidates/${cfg.host}/; review with /dream-review.`,
 				];
+				if (filing.seenAgain.length > 0) lines.push(`Seen again, updated without review: ${filing.seenAgain.join(", ")}.`);
 				lines.push(readingLine(plan.entries.length, sessions.length, coverage));
 				if (filing.dropped.length > 0) {
 					lines.push(`Dropped ${filing.dropped.length}:`, ...filing.dropped.map((d) => `- ${d.file}: ${d.reason}`));

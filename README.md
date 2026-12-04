@@ -75,8 +75,10 @@ or make `<dream dir>/memory` a symlink to it.
 sessions while a dream runs, and `state.json` lists your session files. pi-dream refuses a run
 folder inside the memory root, but it cannot tell whether some other folder syncs.
 
-Each host writes only its own `candidates/<host>/`; only review writes `notes/` and `rejected/`, so
-two hosts never write the same file at the same time.
+Each host writes only its own `candidates/<host>/`; review writes `notes/` and `rejected/`. The one
+exception is `support`: it only adds `seen` lines, so a dream applies it to the note directly, without
+review, when the note is still exactly what the worker read; otherwise it becomes a candidate. A note
+keeps its 10 newest `seen` lines.
 
 ## Config
 

@@ -173,8 +173,14 @@ export function seenLine(e: Evidence): string {
 	return `${e.host} ${e.date} ${e.session}`;
 }
 
-export function unionLines(...lists: string[][]): string[] {
-	return [...new Set(lists.flat())];
+/** A note keeps only its newest `seen` lines; older evidence adds little once a lesson is established. */
+export const MAX_SEEN = 10;
+
+/** The union of `seen` lists: the {@link MAX_SEEN} newest by session date, oldest first. */
+export function mergeSeen(...lists: string[][]): string[] {
+	const date = (line: string) => line.split(" ")[1] ?? "";
+	const lines = [...new Set(lists.flat())].sort((a, b) => date(a).localeCompare(date(b)));
+	return lines.slice(-MAX_SEEN);
 }
 
 /** Candidate and rejected files are named `<date>-<slug>.md`; this returns the slug. */

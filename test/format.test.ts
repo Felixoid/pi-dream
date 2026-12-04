@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { normalizeRemote, parseCandidate, parseNote, readNotes, serializeCandidate, serializeNote } from "../src/format.ts";
+import { MAX_SEEN, mergeSeen, normalizeRemote, parseCandidate, parseNote, readNotes, serializeCandidate, serializeNote } from "../src/format.ts";
 import { tempRoot } from "./helpers.ts";
 
 const NOTE = `---
@@ -212,4 +212,12 @@ test("a project note can name several repositories, and one project stays a plai
 	const single = parseNote(NOTE);
 	assert.ok(single.ok);
 	assert.match(serializeNote(single.note), /^project: github\.com\/clickhouse\/clickhouse$/m);
+});
+
+test("seen lines merge without duplicates, in date order, keeping only the newest MAX_SEEN", () => {
+	assert.equal(MAX_SEEN, 10);
+	const day = (n: number) => `h 2026-11-${String(n).padStart(2, "0")} s-${n}`;
+	assert.deepEqual(mergeSeen([day(3), day(1)], [day(2), day(3)]), [day(1), day(2), day(3)]);
+	const many = Array.from({ length: 14 }, (_, i) => day(i + 1));
+	assert.deepEqual(mergeSeen(many.slice(7), many.slice(0, 7)), many.slice(4));
 });
