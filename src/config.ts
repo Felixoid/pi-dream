@@ -15,6 +15,9 @@ export const NUMERIC_DEFAULTS = {
 	workerTimeoutMinutes: 30,
 	maxCandidatesPerDream: 20,
 	keepRuns: 10,
+	/** Transcript bytes per digest worker; about a quarter of that in tokens. */
+	digestBatchBytes: 400_000,
+	digestConcurrency: 3,
 };
 export type NumericKey = keyof typeof NUMERIC_DEFAULTS;
 export const NUMERIC_KEYS = Object.keys(NUMERIC_DEFAULTS) as NumericKey[];
@@ -24,6 +27,8 @@ const KNOWN_KEYS = new Set<string>(["host", "sessionsDir", "skipSessionNamePrefi
 export interface DreamConfig extends Record<NumericKey, number> {
 	/** Home folder; dot folders in it count as projects outside Git. */
 	home: string;
+	/** pi's agent dir; its AGENTS.md is the user's standing rules, given to the worker as context. */
+	agentDir: string;
 	dreamDir: string;
 	memoryRoot: string;
 	/** True when the memory root is the default one inside the dream dir, which pi-dream may create. */
@@ -120,6 +125,7 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 	const configuredSessions = typeof raw.sessionsDir === "string" ? expandHome(raw.sessionsDir, dirs.home) : undefined;
 	const config: DreamConfig = {
 		home: dirs.home,
+		agentDir: dirs.agentDir,
 		dreamDir: dirs.dreamDir,
 		memoryRoot: dirs.memoryRoot,
 		memoryRootIsDefault: dirs.memoryRoot === dirs.defaultMemory,

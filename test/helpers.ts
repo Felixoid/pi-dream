@@ -162,6 +162,31 @@ export function writeSession(
 }
 
 /**
+ * Shared start of the fake workers: answers --list-models from FAKE_MODELS, and in the digest phase
+ * writes one digest per transcript its prompt names. FAKE_PLAN's \`digest\` can skip sessions, fail
+ * the batch or sleep. Each digest run is logged to fake-digests.jsonl in the run folder.
+ */
+const FAKE_PRELUDE = `import { appendFileSync as fakeAppend, readFileSync as fakeRead, writeFileSync as fakeWrite } from "node:fs";
+import { join as fakeJoin } from "node:path";
+if (process.argv.includes("--list-models")) {
+  console.log("provider  model  context");
+  for (const row of (process.env.FAKE_MODELS ?? "test model,anthropic claude-x,config model,flag model").split(",")) console.log(row);
+  process.exit(0);
+}
+if (process.env.PI_DREAM_PHASE === "digest") {
+  const digest = process.env.FAKE_PLAN ? (JSON.parse(fakeRead(process.env.FAKE_PLAN, "utf8")).digest ?? {}) : {};
+  const prompt = fakeRead(process.argv[process.argv.indexOf("--append-system-prompt") + 1], "utf8");
+  const sessions = [...prompt.matchAll(/^- transcripts\\/(\\S+)\\.md/gm)].map((m) => m[1]);
+  fakeAppend(fakeJoin(process.env.PI_DREAM_RUN, "fake-digests.jsonl"), JSON.stringify({ argv: process.argv.slice(2), sessions }) + "\\n");
+  if (digest.sleepMs) await new Promise((r) => setTimeout(r, digest.sleepMs));
+  if (digest.exitCode) process.exit(digest.exitCode);
+  for (const id of sessions) if (!(digest.skip ?? []).includes(id)) fakeWrite(fakeJoin(process.env.PI_DREAM_OUT, id + ".md"), "---\\nsession: " + id + "\\n---\\n## Turning points\\n- none\\n");
+  console.log("fake digest done");
+  process.exit(0);
+}
+`;
+
+/**
  * A stand-in for the dream worker. With no core note in the snapshot it proposes a new core note
  * and, when the transcript names a project, a new project note; otherwise it supports the first
  * core note it finds.
@@ -172,12 +197,7 @@ export function writeFakeWorker(dir: string): string {
 		path,
 		`import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-if (process.argv.includes("--list-models")) {
-  console.log("provider  model  context");
-  for (const row of (process.env.FAKE_MODELS ?? "test model,anthropic claude-x,config model,flag model").split(",")) console.log(row);
-  process.exit(0);
-}
-const run = process.env.PI_DREAM_RUN;
+${FAKE_PRELUDE}const run = process.env.PI_DREAM_RUN;
 const out = process.env.PI_DREAM_OUT;
 const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md"));
 const text = readFileSync(join(run, "transcripts", transcripts[0]), "utf8");
@@ -200,6 +220,8 @@ if (existing.length > 0) {
 }
 
 export interface WorkerPlan {
+	/** The digest phase: sessions to leave without a digest, a failing exit code, a delay. */
+	digest?: { skip?: string[]; exitCode?: number; sleepMs?: number };
 	/** Output file name to content; {sid} and {eid} become the first user entry's session and entry IDs. */
 	files?: Record<string, string>;
 	exitCode?: number;
@@ -216,12 +238,7 @@ export function writePlanWorker(dir: string): string {
 		path,
 		`import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-if (process.argv.includes("--list-models")) {
-  console.log("provider  model  context");
-  for (const row of (process.env.FAKE_MODELS ?? "test model,anthropic claude-x,config model,flag model").split(",")) console.log(row);
-  process.exit(0);
-}
-const run = process.env.PI_DREAM_RUN;
+${FAKE_PRELUDE}const run = process.env.PI_DREAM_RUN;
 const out = process.env.PI_DREAM_OUT;
 writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts: readdirSync(join(run, "transcripts")).sort() }));
 const plan = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8"));

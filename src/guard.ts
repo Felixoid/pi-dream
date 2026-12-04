@@ -1,5 +1,5 @@
 // Loaded into the dream worker with `pi -e`; it is the worker's only extension.
-import { realpathSync } from "node:fs";
+import { appendFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -29,6 +29,19 @@ export default function dreamWorkerGuard(pi: ExtensionAPI): void {
 		if (!isInside(root, target)) {
 			return { block: true, reason: `pi-dream guard: ${isRead ? "read" : "write"} outside ${isRead ? run : out} is not allowed` };
 		}
+		return undefined;
+	});
+
+	// Records which lines of which files the worker actually read, so a dream can report its coverage.
+	pi.on("tool_result", (event, ctx) => {
+		const log = process.env.PI_DREAM_COVERAGE;
+		if (!log || event.toolName !== "read" || event.isError) return undefined;
+		const input = event.input as { path?: unknown; offset?: unknown };
+		const text = event.content.map((c) => (c.type === "text" ? c.text : "")).join("");
+		const truncation = (event.details as { truncation?: { truncated?: boolean; outputLines?: number } } | undefined)?.truncation;
+		const lines = truncation?.truncated ? (truncation.outputLines ?? 0) : text.split("\n").length;
+		const start = typeof input.offset === "number" && input.offset > 0 ? Math.floor(input.offset) : 1;
+		appendFileSync(log, `${JSON.stringify({ path: resolveToolPath(ctx.cwd, input.path), start, lines })}\n`);
 		return undefined;
 	});
 }

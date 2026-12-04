@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { batchEntries, readCoverage } from "../src/dream.ts";
 import { createDreamExtension } from "../src/extension.ts";
 import { parseCandidate, sha256 } from "../src/format.ts";
 import { confirmYes, fakeCtx, fakePi, tempRoot, type WorkerPlan, writePlanWorker, writeSession } from "./helpers.ts";
@@ -60,7 +61,7 @@ function setup(options: { plan?: WorkerPlan; config?: Record<string, unknown>; s
 		writeFileSync(join(memoryRoot, path), text);
 	};
 	const start = () => pi.emit("session_start", { reason: "startup" }, session.ctx);
-	return { root, agentDir, memoryRoot, sessions, session, run, candidates, messages, runDirs, note, start, dream, pi };
+	return { root, agentDir, memoryRoot, planFile, sessions, session, run, candidates, messages, runDirs, note, start, dream, pi };
 }
 
 test("with no new sessions, /dream says so and starts no worker", async () => {
@@ -309,7 +310,7 @@ test("hardening: a finished run keeps only its record, and old runs beyond keepR
 	const names = readdirSync(runs).sort();
 	assert.equal(names.length, 2);
 	assert.equal(names[0], "20000102-000000-bbbbbb");
-	assert.deepEqual(readdirSync(join(runs, names[1]!)).sort(), ["fake-invocation.json", "out", "prompt.md", "run.json", "worker.log"]);
+	assert.deepEqual(readdirSync(join(runs, names[1]!)).sort(), ["digest-1.log", "digest-1.md", "fake-digests.jsonl", "fake-invocation.json", "out", "prompt.md", "run.json", "worker.log"]);
 });
 
 test("hardening: the snapshot copies only regular .md notes and skips symlinks", async () => {
@@ -426,4 +427,108 @@ test("a model the worker cannot load stops /dream before any run folder is made"
 	assert.equal(t.session.dialogs.length, 0);
 	assert.deepEqual(t.runDirs(), []);
 	assert.match(t.messages(), /model clickhouse\/gpt-x \(config\) is not available to the worker; add the extension that provides it to workerExtensions/);
+});
+
+const digestRuns = (runDir: string) =>
+	readFileSync(join(runDir, "fake-digests.jsonl"), "utf8")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line) as { argv: string[]; sessions: string[] });
+
+test("digests: transcripts are split into batches of digestBatchBytes, each read by its own worker before the synthesis", async () => {
+	const t = setup({ plan: { files: { "a.md": newCandidate() } }, sessions: 3, config: { digestBatchBytes: 1, digestConcurrency: 2 } });
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	const batches = digestRuns(runDir!);
+	assert.equal(batches.length, 3);
+	assert.deepEqual(batches.map((b) => b.sessions.length), [1, 1, 1]);
+	assert.deepEqual(new Set(batches.flatMap((b) => b.sessions)).size, 3);
+	for (const b of batches) assert.match(b.argv.join(" "), /--append-system-prompt \S+digest-\d\.md/);
+	const { argv } = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { argv: string[] };
+	assert.match(argv.join(" "), /--append-system-prompt \S+prompt\.md/);
+	const manifest = JSON.parse(readFileSync(join(runDir!, "run.json"), "utf8")) as { digested: string[]; status: string };
+	assert.equal(manifest.status, "finished");
+	assert.equal(manifest.digested.length, 3);
+	assert.equal(t.candidates().length, 1);
+	assert.match(t.messages(), /Digested 3 of 3 sessions\./);
+	assert.ok(!existsSync(join(runDir!, "digests")), "digests are scrubbed with the transcripts");
+});
+
+test("digests: a session without a digest stays new for the next dream", async () => {
+	const skipped = "5e550000-0000-0000-0000-000000000002";
+	const t = setup({ plan: { digest: { skip: [skipped] } }, sessions: 2 });
+	await t.start();
+	await t.run();
+	assert.match(t.messages(), /Digested 1 of 2 sessions; the other 1 stay new for the next dream\./);
+	rmSync(join(t.agentDir, "dreams", "runs"), { recursive: true, force: true });
+	writeFileSync(t.planFile, JSON.stringify({}));
+	await t.run();
+	const [runDir] = t.runDirs();
+	assert.deepEqual(digestRuns(runDir!).flatMap((b) => b.sessions), [skipped]);
+});
+
+test("digests: when no digest is written the dream fails and every session stays new", async () => {
+	const t = setup({ plan: { digest: { exitCode: 3 } }, sessions: 2 });
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	assert.equal(existsSync(join(runDir!, "fake-invocation.json")), false, "no synthesis without digests");
+	assert.equal((JSON.parse(readFileSync(join(runDir!, "run.json"), "utf8")) as { status: string }).status, "failed");
+	assert.match(t.messages(), /the dream worker exited with code 3; nothing filed/);
+	assert.ok(t.messages().includes(join(runDir!, "digest-1.log")));
+	rmSync(join(t.agentDir, "dreams", "runs"), { recursive: true, force: true });
+	writeFileSync(t.planFile, JSON.stringify({}));
+	await t.run();
+	assert.match(t.messages(), /Digested 2 of 2 sessions\./);
+});
+
+test("digests: /dream cancel stops the digest workers and files nothing", async () => {
+	const t = setup({ plan: { digest: { sleepMs: 5000 }, files: { "a.md": newCandidate() } } });
+	await t.start();
+	t.session.respond.push(confirmYes);
+	await t.pi.command("dream", "", t.session.ctx);
+	await new Promise((r) => setTimeout(r, 300));
+	await t.pi.command("dream", "cancel", t.session.ctx);
+	await t.dream.settled();
+	assert.match(t.messages(), /dream cancelled; nothing filed/);
+	assert.deepEqual(t.candidates(), []);
+	const [runDir] = t.runDirs();
+	assert.equal(existsSync(join(runDir!, "fake-invocation.json")), false);
+});
+
+test("the user's AGENTS.md is given to the worker as context and scrubbed afterwards", async () => {
+	const t = setup({ plan: {} });
+	writeFileSync(join(t.agentDir, "AGENTS.md"), "# Rules\nBe brief.\n");
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	const { runDir: listed } = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { runDir: string[] };
+	assert.ok(listed.includes("context"));
+	assert.match(readFileSync(join(runDir!, "prompt.md"), "utf8"), /context\/AGENTS\.md: the user's standing rules/);
+	assert.ok(!existsSync(join(runDir!, "context")));
+});
+
+test("coverage: the guard's read log is summed per transcript, overlaps counted once", async () => {
+	const root = tempRoot();
+	const dir = join(root, "run");
+	mkdirSync(join(dir, "transcripts"), { recursive: true });
+	const entry = (id: string, lines: number) => ({ session: {} as never, transcript: { sessionId: id, date: "", text: Array.from({ length: lines }, (_, n) => `line ${n}`).join("\n") } as never });
+	const plan = { id: "r", dir, outDir: "", digestDir: "", entries: [entry("a", 100), entry("b", 100), entry("c", 100)], batches: [], waiting: 0, bytes: 0 };
+	assert.equal(await readCoverage(plan), undefined, "no log, no claim");
+	const path = (id: string) => join(realpathSync(dir), "transcripts", `${id}.md`);
+	const log = [
+		{ path: path("a"), start: 1, lines: 60 },
+		{ path: path("a"), start: 41, lines: 60 },
+		{ path: path("b"), start: 1, lines: 30 },
+		{ path: path("b"), start: 1, lines: 30 },
+		{ path: join(dir, "notes", "x.md"), start: 1, lines: 500 },
+	];
+	writeFileSync(join(dir, "coverage.jsonl"), log.map((l) => JSON.stringify(l)).join("\n") + "\n{torn");
+	assert.deepEqual(await readCoverage(plan), { full: 1, opened: 2, total: 3, lines: 130 / 300 });
+});
+
+test("batches keep order, close before the limit, and give an oversized transcript its own batch", () => {
+	assert.deepEqual(batchEntries([3, 3, 3, 10, 1, 1], (n) => n, 6), [[3, 3], [3], [10], [1, 1]]);
+	assert.deepEqual(batchEntries([], (n: number) => n, 6), []);
 });

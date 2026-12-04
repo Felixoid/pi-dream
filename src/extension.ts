@@ -13,9 +13,11 @@ import {
 	localDate,
 	prepareDream,
 	pruneRuns,
+	type Coverage,
+	type DreamWorker,
+	readCoverage,
+	runDream,
 	scrubRun,
-	startWorker,
-	type Worker,
 	writeRunManifest,
 } from "./dream.ts";
 import { readMemory, renderMemory } from "./loader.ts";
@@ -95,6 +97,7 @@ function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: 
 	return [
 		`${count}${waiting}`,
 		...sessions,
+		`Digests: ${plan.batches.length} worker${plan.batches.length === 1 ? "" : "s"}, up to ${config.digestConcurrency} at a time, then one synthesis worker`,
 		`Model: ${model.value ?? "pi's default model"} (${model.source})`,
 		`Thinking: ${thinking.value ?? "pi's default"} (${thinking.source})`,
 		`Run folder: ${plan.dir}`,
@@ -105,7 +108,7 @@ function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: 
 export function createDreamExtension(options: DreamExtensionOptions = {}): DreamExtension {
 	/** Rendered once per session, so a note synced mid-session waits for the next one. */
 	let memoryText: string | undefined;
-	let running: { worker: Worker; finished: Promise<void> } | undefined;
+	let running: { worker: DreamWorker; finished: Promise<void> } | undefined;
 	/** Captured at session start, since argument completion gets no context. */
 	let models: ModelChoice[] = [];
 	/** The worker's model list per extension set; listing spawns pi, so it is done once per session. */
@@ -254,16 +257,19 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			return false;
 		}
 		const timeoutMs = cfg.workerTimeoutMinutes * 60_000;
-		const worker = startWorker(plan, {
+		const worker = runDream(plan, {
 			extensions: cfg.workerExtensions,
 			env,
 			timeoutMs,
+			concurrency: cfg.digestConcurrency,
 			...(model.value ? { model: model.value } : {}),
 			...(thinking.value ? { thinking: thinking.value } : {}),
 		});
 		ctx.ui.setStatus("pi-dream", "dreaming");
 		const finished = worker.done
 			.then(async (result) => {
+				const coverage = await readCoverage(plan);
+				await writeRunManifest(plan, { digested: result.digested, failedBatches: result.failedBatches, ...(coverage ? { coverage } : {}) });
 				if (result.cancelled) {
 					await writeRunManifest(plan, { status: result.timedOut ? "timeout" : "cancelled" });
 					const why = result.timedOut ? `the worker ran longer than ${cfg.workerTimeoutMinutes} minutes and was stopped` : "dream cancelled";
@@ -275,12 +281,15 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					return tell(ctx, `pi-dream: the dream worker ${why}; nothing filed. Log: ${result.log}`, "error");
 				}
 				const filing = await fileCandidates(plan, cfg, now());
-				const sessions = plan.entries.map((e) => e.session);
-				await markDreamed(stateFile, (await loadState(stateFile)).state, sessions, plan.id, now());
+				const digested = new Set(result.digested);
+				const sessions = plan.entries.filter((e) => digested.has(e.transcript.sessionId)).map((e) => e.session);
+				const { state: latest } = await loadState(stateFile);
+				await markDreamed(stateFile, latest, sessions, plan.id, now());
 				await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped });
 				const lines = [
 					`pi-dream: filed ${filing.filed.length} candidate${filing.filed.length === 1 ? "" : "s"} in candidates/${cfg.host}/; review with /dream-review.`,
 				];
+				lines.push(readingLine(plan.entries.length, sessions.length, coverage));
 				if (filing.dropped.length > 0) {
 					lines.push(`Dropped ${filing.dropped.length}:`, ...filing.dropped.map((d) => `- ${d.file}: ${d.reason}`));
 				}
@@ -308,6 +317,13 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 	}
 
 	return { extension, settled: async () => running?.finished };
+}
+
+/** How much of the transcripts the workers saw; sessions without a digest stay new for the next dream. */
+function readingLine(total: number, digested: number, coverage: Coverage | undefined): string {
+	const read = coverage ? `Read ${coverage.full} of ${total} transcripts in full (${Math.round(coverage.lines * 100)}% of lines). ` : "";
+	const left = total - digested;
+	return `${read}Digested ${digested} of ${total} sessions${left > 0 ? `; the other ${left} stay new for the next dream` : ""}.`;
 }
 
 function extensionSettings(pi: ExtensionAPI): string[] {

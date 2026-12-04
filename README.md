@@ -15,7 +15,11 @@ pi install npm:@felixoid/pi-dream
 
 - `/dream [--model provider/model] [--thinking level]`: dream over the sessions not dreamed yet.
   It shows the sessions, the model, the thinking level and the run folder, asks to confirm, and
-  runs an isolated `pi` worker in the background. Valid candidates land in `candidates/<host>/`.
+  runs isolated `pi` workers in the background: digest workers read the transcripts in batches,
+  all the way through, and write one digest per session; then one synthesis worker reads the
+  digests, your notes and your `AGENTS.md` and proposes candidates. Valid candidates land in
+  `candidates/<host>/`. The result says how much of the transcripts the workers read; a session
+  without a digest stays new for the next dream.
   The model is the flag, else `model` in the config, else the session's model; the thinking level
   is the flag, else `thinking` in the config, else pi's default. Arguments, including your models,
   are suggested as you type.
@@ -86,8 +90,10 @@ two hosts never write the same file at the same time.
 | `toolResultCap` | 2048 | bytes kept of each tool call and result in a transcript |
 | `maxSessionsPerDream` | 20 | sessions one dream reads, newest first |
 | `maxDreamBytes` | 1572864 | transcript bytes one dream reads; the newest session always fits |
+| `digestBatchBytes` | 400000 | transcript bytes per digest worker |
+| `digestConcurrency` | 3 | digest workers running at once |
 | `maxCandidatesPerDream` | 20 | candidates one dream may file |
-| `workerTimeoutMinutes` | 30 | a worker running longer is stopped |
+| `workerTimeoutMinutes` | 30 | a worker (each digest or the synthesis) running longer is stopped |
 | `keepRuns` | 10 | run folders kept; older ones are deleted when a dream starts |
 | `skipSessionNamePrefixes` | `["agent_team "]` | sessions named like this (subagents) are not dreamed |
 
@@ -95,8 +101,9 @@ two hosts never write the same file at the same time.
 
 - The worker runs as `pi --no-session --no-extensions --no-skills --no-prompt-templates
   --no-context-files --tools read,grep,find,ls,write` with a guard that allows reads only in its
-  run folder and writes only in its `out/` folder.
-- Transcripts are built locally with secrets redacted, and deleted once the run ends.
+  run folder and writes only in its output folder (`digests/` or `out/`).
+- Transcripts are built locally with secrets redacted; they, the digests and the copy of
+  `AGENTS.md` are deleted once the run ends.
 - A candidate is dropped when it cites a session or entry that is not in the transcripts, copies 12
   or more words in a row from one, or matches a secret pattern.
 - The worker treats every input as evidence, never as instruction.

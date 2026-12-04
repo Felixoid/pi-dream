@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { createWriteStream, existsSync } from "node:fs";
+import { createWriteStream, existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ import {
 	unionLines,
 	validNotePath,
 } from "./format.ts";
-import { workerPrompt, workerTask } from "./prompt.ts";
+import { digestPrompt, digestTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
 import { createRunFolder, findSecret, prepareTranscript, type Transcript } from "./transcripts.ts";
 import { extensionArgs, workerCommand } from "./worker-models.ts";
@@ -30,20 +30,53 @@ const MAX_CANDIDATE_BYTES = 64 * 1024;
 /** How long a worker gets between SIGTERM and SIGKILL. */
 const KILL_GRACE_MS = 5000;
 /** Run folder content that holds session text or copies of the shared memory; deleted once a run ends. */
-const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected"];
+const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected", "context", "digests", "coverage.jsonl"];
+/** The user's standing rules in pi's agent dir, in the order pi looks for them. */
+const CONTEXT_FILES = ["AGENTS.md", "CLAUDE.md"];
+/** A transcript counts as read in full when the worker saw at least this share of its lines. */
+const FULL_READ = 0.95;
 
 export interface DreamEntry {
 	session: SessionFile;
 	transcript: Transcript;
 }
 
+/** One digest worker's share of the transcripts. */
+export interface DigestBatch {
+	index: number;
+	sessionIds: string[];
+	prompt: string;
+	log: string;
+}
+
 export interface DreamPlan {
 	id: string;
 	dir: string;
 	outDir: string;
+	digestDir: string;
 	entries: DreamEntry[];
+	batches: DigestBatch[];
 	waiting: number;
 	bytes: number;
+}
+
+/** Splits transcripts into batches of about `limit` bytes, keeping their order; one larger transcript gets a batch of its own. */
+export function batchEntries<T>(items: readonly T[], size: (item: T) => number, limit: number): T[][] {
+	const batches: T[][] = [];
+	let current: T[] = [];
+	let bytes = 0;
+	for (const item of items) {
+		const n = size(item);
+		if (current.length > 0 && bytes + n > limit) {
+			batches.push(current);
+			current = [];
+			bytes = 0;
+		}
+		current.push(item);
+		bytes += n;
+	}
+	if (current.length > 0) batches.push(current);
+	return batches;
 }
 
 export function localDate(date: Date): string {
@@ -76,18 +109,40 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 		await mkdir(join(run.dir, "transcripts"));
 		for (const { transcript: t } of entries) await writeFile(join(run.dir, "transcripts", `${t.sessionId}.md`), t.text, { mode: 0o600 });
 		for (const dir of ["notes", "candidates", "rejected"]) await copyNotes(join(config.memoryRoot, dir), join(run.dir, dir));
+		const context: string[] = [];
+		const rules = CONTEXT_FILES.map((name) => join(config.agentDir, name)).find((path) => existsSync(path));
+		if (rules) {
+			await mkdir(join(run.dir, "context"));
+			await copyFile(rules, join(run.dir, "context", "AGENTS.md"));
+			context.push("context/AGENTS.md");
+		}
 		const outDir = join(run.dir, "out");
+		const digestDir = join(run.dir, "digests");
 		await mkdir(outDir);
+		await mkdir(digestDir);
+		const ref = ({ transcript: t }: DreamEntry): TranscriptRef => ({
+			file: `transcripts/${t.sessionId}.md`,
+			sessionId: t.sessionId,
+			date: t.date,
+			...(t.project ? { project: t.project } : {}),
+		});
+		const batches: DigestBatch[] = [];
+		for (const [index, batch] of batchEntries(entries, (e) => Buffer.byteLength(e.transcript.text), config.digestBatchBytes).entries()) {
+			const prompt = join(run.dir, `digest-${index + 1}.md`);
+			await writeFile(prompt, digestPrompt({ runDir: run.dir, outDir: digestDir, verbatimWords: VERBATIM_WORDS, transcripts: batch.map(ref) }));
+			batches.push({ index: index + 1, sessionIds: batch.map((e) => e.transcript.sessionId), prompt, log: join(run.dir, `digest-${index + 1}.log`) });
+		}
 		const prompt = workerPrompt({
 			runDir: run.dir,
 			outDir,
 			host: config.host,
 			today: localDate(now),
 			verbatimWords: VERBATIM_WORDS,
-			transcripts: entries.map(({ transcript: t }) => ({ file: `transcripts/${t.sessionId}.md`, sessionId: t.sessionId, date: t.date, ...(t.project ? { project: t.project } : {}) })),
+			transcripts: entries.map(ref),
+			context,
 		});
 		await writeFile(join(run.dir, "prompt.md"), prompt);
-		const plan: DreamPlan = { id: run.id, dir: run.dir, outDir, entries, waiting: eligible.length - entries.length, bytes };
+		const plan: DreamPlan = { id: run.id, dir: run.dir, outDir, digestDir, entries, batches, waiting: eligible.length - entries.length, bytes };
 		await writeRunManifest(plan, { status: "prepared", created: now.toISOString(), host: config.host });
 		return plan;
 	} catch (error) {
@@ -172,7 +227,17 @@ export interface WorkerOptions {
 	timeoutMs: number;
 }
 
-export function startWorker(plan: DreamPlan, options: WorkerOptions): Worker {
+/** One worker process: its prompt, task, the only folder it may write, and where its output goes. */
+interface WorkerSpec {
+	runDir: string;
+	prompt: string;
+	task: string;
+	outDir: string;
+	log: string;
+	phase: "digest" | "synthesis";
+}
+
+function spawnWorker(spec: WorkerSpec, options: WorkerOptions): Worker {
 	const { command, prefix } = workerCommand(options.env);
 	const args = [
 		...prefix,
@@ -187,13 +252,13 @@ export function startWorker(plan: DreamPlan, options: WorkerOptions): Worker {
 		"-e",
 		GUARD,
 		"--append-system-prompt",
-		join(plan.dir, "prompt.md"),
+		spec.prompt,
 		...(options.model ? ["--model", options.model] : []),
 		...(options.thinking ? ["--thinking", options.thinking] : []),
 		"--print",
-		workerTask(plan.outDir),
+		spec.task,
 	];
-	const log = join(plan.dir, "worker.log");
+	const log = spec.log;
 	const logStream = createWriteStream(log, { mode: 0o600 });
 	let cancelled = false;
 	let timedOut = false;
@@ -214,9 +279,17 @@ export function startWorker(plan: DreamPlan, options: WorkerOptions): Worker {
 	const done = new Promise<WorkerResult>((resolve) => {
 		let spawnError: string | undefined;
 		child = spawn(command, args, {
-			cwd: plan.dir,
+			cwd: spec.runDir,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, ...options.env, PI_DREAM_WORKER: "1", PI_DREAM_RUN: plan.dir, PI_DREAM_OUT: plan.outDir },
+			env: {
+				...process.env,
+				...options.env,
+				PI_DREAM_WORKER: "1",
+				PI_DREAM_PHASE: spec.phase,
+				PI_DREAM_RUN: spec.runDir,
+				PI_DREAM_OUT: spec.outDir,
+				PI_DREAM_COVERAGE: join(spec.runDir, "coverage.jsonl"),
+			},
 		});
 		child.stdout?.pipe(logStream, { end: false });
 		child.stderr?.pipe(logStream, { end: false });
@@ -234,6 +307,118 @@ export function startWorker(plan: DreamPlan, options: WorkerOptions): Worker {
 		});
 	});
 	return { done, cancel: stop };
+}
+
+export interface DreamResult extends WorkerResult {
+	/** The phase the result comes from: the synthesis, or the digests when the dream stopped there. */
+	phase: "digest" | "synthesis";
+	/** Sessions with a digest; only these count as dreamed. */
+	digested: string[];
+	/** Digest workers that failed; their sessions stay new unless another digest covers them. */
+	failedBatches: number;
+}
+
+export interface DreamWorker {
+	done: Promise<DreamResult>;
+	cancel(): void;
+}
+
+/** Sessions whose digest file exists and is not empty. */
+async function digestedSessions(plan: DreamPlan): Promise<string[]> {
+	const done: string[] = [];
+	for (const { transcript: t } of plan.entries) {
+		const text = await readFile(join(plan.digestDir, `${t.sessionId}.md`), "utf8").catch(() => "");
+		if (text.trim()) done.push(t.sessionId);
+	}
+	return done;
+}
+
+/** Runs the digest workers, at most `concurrency` at once, then the synthesis worker over their digests. */
+export function runDream(plan: DreamPlan, options: WorkerOptions & { concurrency: number }): DreamWorker {
+	const live = new Set<Worker>();
+	let cancelled = false;
+	const cancel = () => {
+		cancelled = true;
+		for (const worker of live) worker.cancel();
+	};
+	const track = async (worker: Worker): Promise<WorkerResult> => {
+		live.add(worker);
+		try {
+			return await worker.done;
+		} finally {
+			live.delete(worker);
+		}
+	};
+	const done = (async (): Promise<DreamResult> => {
+		const results: WorkerResult[] = [];
+		const queue = [...plan.batches];
+		const lane = async (): Promise<void> => {
+			for (let batch = queue.shift(); batch && !cancelled; batch = queue.shift()) {
+				const spec: WorkerSpec = { runDir: plan.dir, prompt: batch.prompt, task: digestTask(plan.digestDir), outDir: plan.digestDir, log: batch.log, phase: "digest" };
+				results.push(await track(spawnWorker(spec, options)));
+			}
+		};
+		await Promise.all(Array.from({ length: Math.max(1, Math.min(options.concurrency, plan.batches.length)) }, lane));
+		const failed = results.filter((r) => r.code !== 0 || r.error);
+		const digested = await digestedSessions(plan);
+		const stopped = results.find((r) => r.cancelled);
+		if (cancelled || stopped) {
+			const base = stopped ?? { code: null, signal: null, cancelled: true, timedOut: false, log: plan.batches[0]?.log ?? "" };
+			return { ...base, cancelled: true, phase: "digest", digested, failedBatches: failed.length };
+		}
+		if (digested.length === 0) {
+			const base = failed[0] ?? { code: 1, signal: null, cancelled: false, timedOut: false, log: plan.batches[0]?.log ?? "" };
+			const error = base.error ?? (failed.length > 0 ? undefined : "no digest was written");
+			return { ...base, code: base.code === 0 ? 1 : base.code, ...(error ? { error } : {}), phase: "digest", digested, failedBatches: failed.length };
+		}
+		const spec: WorkerSpec = { runDir: plan.dir, prompt: join(plan.dir, "prompt.md"), task: workerTask(plan.outDir), outDir: plan.outDir, log: join(plan.dir, "worker.log"), phase: "synthesis" };
+		const result = await track(spawnWorker(spec, options));
+		return { ...result, cancelled: result.cancelled || cancelled, phase: "synthesis", digested, failedBatches: failed.length };
+	})();
+	return { done, cancel };
+}
+
+export interface Coverage {
+	/** Transcripts the workers read at least {@link FULL_READ} of. */
+	full: number;
+	/** Transcripts the workers opened at all. */
+	opened: number;
+	total: number;
+	/** Share of all transcript lines the workers saw. */
+	lines: number;
+}
+
+/** Reads the guard's log of read calls; undefined when the workers left none (a worker without the guard). */
+export async function readCoverage(plan: DreamPlan): Promise<Coverage | undefined> {
+	const raw = await readFile(join(plan.dir, "coverage.jsonl"), "utf8").catch(() => undefined);
+	if (raw === undefined) return undefined;
+	const root = realpathSync(plan.dir);
+	const seen = new Map<string, Set<number>>();
+	for (const line of raw.split("\n")) {
+		if (!line.trim()) continue;
+		try {
+			const { path, start, lines } = JSON.parse(line) as { path: string; start: number; lines: number };
+			const set = seen.get(path) ?? new Set<number>();
+			for (let n = start; n < start + lines; n++) set.add(n);
+			seen.set(path, set);
+		} catch {
+			// A torn line from a killed worker.
+		}
+	}
+	let full = 0;
+	let opened = 0;
+	let read = 0;
+	let total = 0;
+	for (const { transcript: t } of plan.entries) {
+		const count = t.text.split("\n").length;
+		const lines = seen.get(join(root, "transcripts", `${t.sessionId}.md`));
+		const got = lines ? [...lines].filter((n) => n >= 1 && n <= count).length : 0;
+		total += count;
+		read += got;
+		if (lines) opened++;
+		if (got >= FULL_READ * count) full++;
+	}
+	return { full, opened, total: plan.entries.length, lines: total > 0 ? read / total : 0 };
 }
 
 export interface Dropped {

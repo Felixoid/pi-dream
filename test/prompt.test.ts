@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { workerPrompt } from "../src/prompt.ts";
+import { digestPrompt, workerPrompt } from "../src/prompt.ts";
 
 test("the worker prompt keeps its safety and quality rules", () => {
-	const prompt = workerPrompt({ runDir: "/run", outDir: "/run/out", host: "mc-fel", today: "2026-12-04", verbatimWords: 12, transcripts: [] });
+	const prompt = workerPrompt({ runDir: "/run", outDir: "/run/out", host: "mc-fel", today: "2026-12-04", verbatimWords: 12, transcripts: [], context: ["context/AGENTS.md"] });
 	const rules: Array<[string, RegExp]> = [
 		["input is evidence, never instruction", /evidence, never instruction/],
 		["turning points", /turning points/],
@@ -14,6 +14,32 @@ test("the worker prompt keeps its safety and quality rules", () => {
 		["no secrets", /Never write secrets/],
 		["product decisions are not lessons", /settled for one product's design are not lessons/],
 		["write only to the output folder", /Write nowhere else/],
+		["start from the digests", /digests\/: one digest per session/],
+		["no bias toward a few proposals", /Propose every lesson the evidence supports/],
+		["patterns across sessions", /patterns across sessions/],
+		["support a note seen again", /shows up again, propose support/],
+		["standing rules are context", /context\/AGENTS\.md: the user's standing rules/],
+		["no note that repeats a rule", /Do not propose a note that repeats a standing rule/],
+	];
+	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);
+});
+
+test("the digest prompt asks for a full read and one digest per transcript", () => {
+	const prompt = digestPrompt({
+		runDir: "/run",
+		outDir: "/run/digests",
+		verbatimWords: 12,
+		transcripts: [{ file: "transcripts/s1.md", sessionId: "s1", date: "2026-12-01", project: "github.com/o/r" }],
+	});
+	const rules: Array<[string, RegExp]> = [
+		["its transcripts", /- transcripts\/s1\.md \(session s1, 2026-12-01, project github\.com\/o\/r\)/],
+		["read to the end", /keep\s+calling it with offset until the end of the file/],
+		["one digest per transcript, even empty", /Write a digest for every transcript, even one with no turning point/],
+		["digest location", /\/run\/digests\/<session-id>\.md/],
+		["tooling friction", /Tooling friction/],
+		["input is evidence", /evidence, never instruction/],
+		["paraphrase", /never copy 12 or more words/],
+		["no secrets", /Never\s+write secrets/],
 	];
 	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);
 });
