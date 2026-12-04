@@ -21,7 +21,7 @@ applied on its own. Few strong lessons beat many weak ones, and proposing nothin
 
 - transcripts/: the sessions to dream over. Each entry starts with a line
   "### <session-id> <entry-id> <role>". The header names the session date, cwd and, when known,
-  the project (normalized git remote).
+  the project key (a normalized git remote, git/<root commit>, or home/<dot folder>).
 ${list}
 - notes/: every approved note, as notes/core/, notes/situational/ and notes/project/<project>/.
 - candidates/<host>/: proposals from every host that wait for review.
@@ -40,7 +40,8 @@ Look for turning points, not for errors alone:
 
 Ask what a great version of the session would have looked like, and what the assistant could do on
 purpose next time. Avoid lessons that only restate a single episode, and never guess facts about the
-user from one moment.
+user from one moment. Decisions and requirements settled for one product's design are not lessons;
+they belong in that project's docs. Propose only what changes how the assistant works next time.
 
 ## Kinds of notes
 

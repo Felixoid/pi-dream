@@ -1,18 +1,5 @@
-import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { promisify } from "node:util";
-import { type NoteFile, normalizeRemote, readNotes } from "./format.ts";
-
-const execFileAsync = promisify(execFile);
-
-export async function originRemote(cwd: string): Promise<string | undefined> {
-	try {
-		const { stdout } = await execFileAsync("git", ["-C", cwd, "remote", "get-url", "origin"], { timeout: 5000 });
-		return stdout.trim() ? normalizeRemote(stdout) : undefined;
-	} catch {
-		return undefined;
-	}
-}
+import { type NoteFile, readNotes } from "./format.ts";
 
 export interface Memory {
 	remote?: string;

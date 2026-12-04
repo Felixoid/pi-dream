@@ -23,7 +23,7 @@ test("a prepared transcript marks every entry with its session and entry ID and 
 			{ id: "e0000005", type: "branch_summary", summary: "The abandoned branch tried a registry." },
 		],
 	});
-	const t = await prepareTranscript(file, { cap: 2048 });
+	const t = await prepareTranscript(file, { cap: 2048, home: root });
 	assert.equal(t.sessionId, SID);
 	assert.equal(t.date, "2026-11-30");
 	assert.equal(t.project, "github.com/clickhouse/clickhouse");
@@ -36,6 +36,16 @@ test("a prepared transcript marks every entry with its session and entry ID and 
 	assert.match(t.text, /The abandoned branch tried a registry\./);
 });
 
+test("a session outside Git, in a dot folder of $HOME, is keyed by that folder", async () => {
+	const root = tempRoot();
+	const cwd = join(root, ".pi");
+	mkdirSync(cwd, { recursive: true });
+	const file = writeSession(join(root, "s.jsonl"), { id: SID, cwd, timestamp: "2026-11-30T18:55:22.761Z", entries: [{ id: "e1", role: "user", text: "hi" }] });
+	const t = await prepareTranscript(file, { cap: 2048, home: root });
+	assert.equal(t.project, "home/.pi");
+	assert.match(t.text, /^project: home\/\.pi$/m);
+});
+
 test("a tool result longer than the cap is truncated with a marker", async () => {
 	const root = tempRoot();
 	const file = writeSession(join(root, "s.jsonl"), {
@@ -44,7 +54,7 @@ test("a tool result longer than the cap is truncated with a marker", async () =>
 		timestamp: "2026-11-30T18:55:22.761Z",
 		entries: [{ id: "e1", role: "toolResult", text: "x".repeat(5000) }],
 	});
-	const t = await prepareTranscript(file, { cap: 2048 });
+	const t = await prepareTranscript(file, { cap: 2048, home: root });
 	assert.ok(!t.text.includes("x".repeat(2049)));
 	assert.match(t.text, /x{2048}\n\[truncated: 2952 more bytes\]/);
 	assert.equal(t.project, undefined);
@@ -80,7 +90,7 @@ test("secrets inside a session are redacted in the transcript, including in tool
 			i % 2 === 0 ? { id: `e${i}`, role: "toolResult" as const, text } : { id: `e${i}`, role: "assistant" as const, toolCall: { name: "bash", arguments: { command: text } } },
 		),
 	});
-	const t = await prepareTranscript(file, { cap: 2048 });
+	const t = await prepareTranscript(file, { cap: 2048, home: root });
 	assert.equal(findSecret(t.text), undefined, t.text);
 	assert.equal((t.text.match(/\[REDACTED\]/g) ?? []).length >= SECRETS.length, true);
 });

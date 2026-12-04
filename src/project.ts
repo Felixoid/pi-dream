@@ -1,0 +1,44 @@
+import { execFile } from "node:child_process";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { normalizeRemote } from "./format.ts";
+
+const execFileAsync = promisify(execFile);
+
+async function git(cwd: string, ...args: string[]): Promise<string | undefined> {
+	try {
+		const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], { timeout: 5000 });
+		return stdout.trim() || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A remote that is a local path or file URL differs between hosts, so it cannot name a project. */
+function hostIndependent(url: string): boolean {
+	return !isAbsolute(url) && !url.startsWith("file:") && !url.startsWith(".") && !url.startsWith("~");
+}
+
+async function gitKey(cwd: string): Promise<string | undefined> {
+	const remotes = (await git(cwd, "remote"))?.split("\n").sort() ?? [];
+	const ordered = remotes.includes("origin") ? ["origin", ...remotes.filter((r) => r !== "origin")] : remotes;
+	for (const remote of ordered) {
+		const url = await git(cwd, "remote", "get-url", remote);
+		if (url && hostIndependent(url)) return normalizeRemote(url);
+	}
+	const roots = (await git(cwd, "rev-list", "--max-parents=0", "HEAD"))?.split("\n").sort();
+	return roots?.[0] ? `git/${roots[0].slice(0, 12)}` : undefined;
+}
+
+/**
+ * The project a folder belongs to, the same on every host: a repository's remote, else its root
+ * commit; outside Git, the top dot folder in $HOME (`~/.pi/agent` is `home/.pi`); otherwise none.
+ */
+export async function projectKey(cwd: string, home: string): Promise<string | undefined> {
+	const fromGit = await gitKey(cwd);
+	if (fromGit) return fromGit;
+	const rel = relative(resolve(home), resolve(cwd));
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+	const top = rel.split(sep)[0]!;
+	return top.startsWith(".") && top !== "." && top !== ".." ? `home/${top}` : undefined;
+}

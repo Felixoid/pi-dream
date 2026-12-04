@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { type DreamConfig, isInside } from "./config.ts";
-import { originRemote } from "./loader.ts";
+import { projectKey } from "./project.ts";
 
 const REDACTIONS: Array<[RegExp, string]> = [
 	[/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g, "[REDACTED]"],
@@ -98,7 +98,7 @@ export interface Transcript {
 	text: string;
 }
 
-export async function prepareTranscript(file: string, options: { cap: number }): Promise<Transcript> {
+export async function prepareTranscript(file: string, options: { cap: number; home: string }): Promise<Transcript> {
 	const lines = (await readFile(file, "utf8")).split("\n").filter((l) => l.trim());
 	const entries: Record<string, unknown>[] = [];
 	for (const line of lines) {
@@ -112,7 +112,7 @@ export async function prepareTranscript(file: string, options: { cap: number }):
 	const sessionId = typeof header.id === "string" ? header.id : basename(file, ".jsonl");
 	const date = typeof header.timestamp === "string" ? header.timestamp.slice(0, 10) : "unknown";
 	const cwd = typeof header.cwd === "string" ? header.cwd : undefined;
-	const project = cwd && existsSync(cwd) ? await originRemote(cwd) : undefined;
+	const project = cwd && existsSync(cwd) ? await projectKey(cwd, options.home) : undefined;
 	const head = [`# Session ${sessionId}`, `date: ${date}`];
 	if (cwd) head.push(`cwd: ${cwd}`);
 	if (project) head.push(`project: ${project}`);
@@ -155,16 +155,4 @@ export async function createRunFolder(config: DreamConfig, now: Date): Promise<{
 	}
 	await mkdir(dir, { recursive: true, mode: 0o700 });
 	return { id, dir };
-}
-
-export async function writeTranscripts(runDir: string, files: string[], cap: number): Promise<Transcript[]> {
-	const dir = join(runDir, "transcripts");
-	await mkdir(dir, { recursive: true });
-	const transcripts: Transcript[] = [];
-	for (const file of files) {
-		const transcript = await prepareTranscript(file, { cap });
-		await writeFile(join(dir, `${transcript.sessionId}.md`), transcript.text, { mode: 0o600 });
-		transcripts.push(transcript);
-	}
-	return transcripts;
 }

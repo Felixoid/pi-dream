@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type DreamConfig, ensureLayout, loadConfig, memoryRootUsable } from "./config.ts";
 import { type DreamPlan, discardRun, fileCandidates, localDate, prepareDream, startWorker, type Worker, writeRunManifest } from "./dream.ts";
-import { originRemote, readMemory, renderMemory } from "./loader.ts";
+import { readMemory, renderMemory } from "./loader.ts";
+import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
 import { eligibleSessions, loadState, markDreamed } from "./sessions.ts";
 
@@ -77,7 +78,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				warnings.push(`memory root ${config.memoryRoot} is unavailable (its parent folder does not exist); no memory loaded`);
 			} else if (existsSync(config.memoryRoot)) {
 				try {
-					const memory = await readMemory(config.memoryRoot, await originRemote(ctx.cwd));
+					const memory = await readMemory(config.memoryRoot, await projectKey(ctx.cwd, config.home));
 					const rendered = renderMemory(memory, config.memoryRoot, config.budgetBytes);
 					memoryText = rendered.text;
 					warnings.push(...memory.warnings, ...rendered.warnings);

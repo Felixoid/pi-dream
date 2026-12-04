@@ -5,6 +5,8 @@ import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 export interface DreamConfig {
+	/** Home folder; dot folders in it count as projects outside Git. */
+	home: string;
 	dreamDir: string;
 	memoryRoot: string;
 	/** True when the memory root is the default one inside the dream dir, which pi-dream may create. */
@@ -68,6 +70,7 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 	const memoryRoot = fromEnv("PI_DREAM_MEMORY") ?? defaultMemory;
 	const configuredSessions = typeof raw.sessionsDir === "string" ? expandHome(raw.sessionsDir, home) : undefined;
 	const config: DreamConfig = {
+		home,
 		dreamDir,
 		memoryRoot,
 		memoryRootIsDefault: memoryRoot === defaultMemory,

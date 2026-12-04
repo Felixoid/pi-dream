@@ -47,7 +47,7 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 		const transcripts: Transcript[] = [];
 		let bytes = 0;
 		for (const session of eligible.slice(0, config.maxSessionsPerDream)) {
-			const transcript = await prepareTranscript(session.path, { cap: config.toolResultCap });
+			const transcript = await prepareTranscript(session.path, { cap: config.toolResultCap, home: config.home });
 			const size = Buffer.byteLength(transcript.text);
 			if (selected.length > 0 && bytes + size > config.maxDreamBytes) break;
 			selected.push(session);
