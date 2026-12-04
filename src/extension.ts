@@ -2,8 +2,9 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type DreamConfig, ensureLayout, loadConfig, memoryRootUsable } from "./config.ts";
-import { type DreamPlan, discardRun, fileCandidates, prepareDream, startWorker, type Worker, writeRunManifest } from "./dream.ts";
+import { type DreamPlan, discardRun, fileCandidates, localDate, prepareDream, startWorker, type Worker, writeRunManifest } from "./dream.ts";
 import { originRemote, readMemory, renderMemory } from "./loader.ts";
+import { runReview } from "./review.ts";
 import { eligibleSessions, loadState, markDreamed } from "./sessions.ts";
 
 const SECTION = "dream_memory";
@@ -110,7 +111,23 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				await startDream(ctx, parsed.model ?? (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined));
 			},
 		});
+
+		pi.registerCommand("dream-review", {
+			description: "Review pending dream candidates from every host, oldest first",
+			handler: async (_args, ctx) => review(ctx),
+		});
 	};
+
+	async function review(ctx: ExtensionContext): Promise<void> {
+		if (!ctx.hasUI) return;
+		const cfg = loadConfig(options).config;
+		try {
+			await ensureLayout(cfg);
+		} catch (error) {
+			return tell(ctx, `pi-dream: ${(error as Error).message}`, "error");
+		}
+		await runReview({ ctx, memoryRoot: cfg.memoryRoot, today: localDate(now()) });
+	}
 
 	async function startDream(ctx: ExtensionContext, model: string | undefined): Promise<void> {
 		const cfg = loadConfig(options).config;

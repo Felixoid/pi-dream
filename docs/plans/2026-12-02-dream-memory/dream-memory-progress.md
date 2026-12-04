@@ -8,9 +8,9 @@ Setup: done
 
 Started: 2026-12-02T18:00:00Z
 
-Last updated: 2026-12-03T20:38:25.583Z
+Last updated: 2026-12-03T20:54:40.516Z
 
-Feature phase: implementing (5/7)
+Feature phase: implementing (6/7)
 
 ## Requirements
 | # | Done | Requirement | Per-req ceremony | Commit |
@@ -20,8 +20,8 @@ Feature phase: implementing (5/7)
 | 3 | ✅ | Load memory at session start | — | bf946df |
 | 4 | ✅ | Track dreamed sessions | — | 0dc4141 |
 | 5 | ✅ | Prepare transcripts | — | b567a4d |
-| 6 | 🔄 | Dream run | ⏸ full | — |
-| 7 | ⬜ | Review all candidates | ⏸ full | — |
+| 6 | ✅ | Dream run | ⏸ full | 6b5688b |
+| 7 | 🔄 | Review all candidates | ⏸ full | — |
 
 ## Execution summary
 | R# | Requirement | How it was built | Deviated? | Evidence |
@@ -31,7 +31,7 @@ Feature phase: implementing (5/7)
 | 3 | Load memory at session start | At session start src/loader.ts reads active core notes, active project notes from the folder of the cwd's normalized origin remote, and situational notes, then renders one dream_memory prompt section: core in full first, project notes in full while they fit the byte budget and as a path index after, situational notes as path and when lines. before_agent_start puts that session's snapshot into systemPromptOptions.sections, so mid-session syncs wait for the next session; all warnings go into one notification. | no | test/loader.test.ts: 8 tests green (retired excluded, remote filter, no Git, situational index, budget cut with one warning, snapshot per session); pi --mode rpc -e ./index.ts loads the extension |
 | 4 | Track dreamed sessions | src/sessions.ts walks the sessions dir for .jsonl files, leaves out the current session, and offers the ones the local state.json (in the dream dir, never synced) has no matching size and mtime for, newest first; markDreamed records size, mtime, run ID and time atomically and is the only thing that marks a session, so a failed or cancelled dream changes nothing. | State lives at <dream dir>/state.json per the R1 path change. | test/sessions.test.ts: 5 tests green, including a resumed (appended) session offered again and a corrupt state file starting empty with a warning |
 | 5 | Prepare transcripts | src/transcripts.ts turns a session into Markdown headed by date, cwd and the cwd's normalized remote, with one '### session-id entry-id role' block per user, assistant, tool call, tool result, user shell, compaction and branch-summary entry; tool calls, results and shell output are capped at toolResultCap bytes with a marker; eight secret patterns are redacted before and after the cut; createRunFolder puts runs in <dream dir>/runs and refuses one that resolves, through symlinks, inside the memory root. | no | test/transcripts.test.ts: 5 tests green (markers, truncation marker, all six required secret kinds redacted, symlinked memory root refused); real sessions of 0.6 to 6.8 MB became 74 to 638 KB with no secret pattern left |
-| 6 | Dream run | | | |
+| 6 | Dream run | /dream prepares a run folder (transcripts within maxSessionsPerDream and 1.5 MiB, a dereferenced snapshot of notes, candidates and rejected, the worker prompt), confirms a preview, and starts an isolated pi worker in the background with a guard extension that allows reads only in the run folder and writes only in out/; on exit 0 src/dream.ts validates each output (parse, evidence IDs, targets in the snapshot, project, 12-word verbatim runs, secrets), fills host, dates, hashes and seen, files with wx plus a suffix, and marks the sessions; failure, cancel and shutdown file nothing. | Background worker, maxDreamBytes, project and folder checks, failsafe YAML, no line wrapping (see the R6 deviation record). | test/dream.test.ts 11 and test/guard.test.ts 3 green; a real sandboxed dream with github-copilot/gpt-6.1-sol filed 3 valid candidates in 40 s, and the real guard blocked a write to ../escape.md |
 | 7 | Review all candidates | | | |
 
 ## Deviation records
