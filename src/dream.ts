@@ -22,6 +22,7 @@ import {
 import { workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
 import { createRunFolder, findSecret, prepareTranscript, type Transcript } from "./transcripts.ts";
+import { extensionArgs, workerCommand } from "./worker-models.ts";
 
 const GUARD = fileURLToPath(new URL("./guard.ts", import.meta.url));
 export const VERBATIM_WORDS = 12;
@@ -162,12 +163,9 @@ export interface Worker {
 	cancel(): void;
 }
 
-export function workerCommand(env: Record<string, string | undefined>): { command: string; prefix: string[] } {
-	const parts = (env.PI_DREAM_WORKER_COMMAND?.trim() || "pi").split(/\s+/);
-	return { command: parts[0] ?? "pi", prefix: parts.slice(1) };
-}
-
 export interface WorkerOptions {
+	/** Loaded with `-e` before the guard. */
+	extensions: readonly string[];
 	model?: string;
 	thinking?: string;
 	env: Record<string, string | undefined>;
@@ -185,6 +183,7 @@ export function startWorker(plan: DreamPlan, options: WorkerOptions): Worker {
 		"--no-context-files",
 		"--tools",
 		"read,grep,find,ls,write",
+		...extensionArgs(options.extensions),
 		"-e",
 		GUARD,
 		"--append-system-prompt",

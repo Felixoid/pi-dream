@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
-import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
+import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot, writePlanWorker } from "./helpers.ts";
 
 function setup(existing?: Record<string, unknown>) {
 	const root = tempRoot();
@@ -14,7 +14,8 @@ function setup(existing?: Record<string, unknown>) {
 		mkdirSync(join(agentDir, "dreams"), { recursive: true });
 		writeFileSync(file, JSON.stringify(existing));
 	}
-	const options = { agentDir, home: root, hostname: "mc-fel", env: {} };
+	const env = { PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writePlanWorker(root)}`, FAKE_MODELS: "test model" };
+	const options = { agentDir, home: root, hostname: "mc-fel", env };
 	const open = async (respond: Responder[]) => {
 		const pi = fakePi();
 		createDreamExtension(options).extension(pi.api);
@@ -85,4 +86,67 @@ test("Cancel or Escape writes nothing", async () => {
 	assert.ok(!existsSync(t.file));
 	await t.open([choose("thinking:"), choose("low"), () => undefined]);
 	assert.ok(!existsSync(t.file));
+});
+
+test("models the worker cannot load come last, marked, and picking one warns", async () => {
+	const t = setup();
+	const s = await t.open([
+		choose("model:"),
+		(d) => {
+			const options = (d as Extract<Dialog, { method: "select" }>).options;
+			assert.deepEqual(options.slice(1), ["test/model", "anthropic/claude-x (not available to the worker)"]);
+			return options[2];
+		},
+		choose("Save"),
+	]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /anthropic\/claude-x is not available to the worker/);
+	assert.deepEqual(t.saved(), { model: "anthropic/claude-x" });
+});
+
+test("workerExtensions is picked by toggling discovered extensions, and a path can be added", async () => {
+	const t = setup();
+	const extDir = join(t.options.agentDir, "extensions");
+	mkdirSync(join(extDir, "with-index"), { recursive: true });
+	writeFileSync(join(extDir, "provider.js"), "export default () => {};");
+	writeFileSync(join(extDir, "with-index", "index.ts"), "export default () => {};");
+	writeFileSync(join(extDir, "notes.txt"), "not an extension");
+	writeFileSync(join(t.root, "extra.ts"), "export default () => {};");
+	const toggle = (label: string): Responder => (d: Dialog) => {
+		const options = (d as Extract<Dialog, { method: "select" }>).options;
+		const row = options.find((o) => o.endsWith(label));
+		assert.ok(row, `${label} in ${options.join(" | ")}`);
+		return row;
+	};
+	const s = await t.open([
+		choose("workerExtensions:"),
+		(d) => {
+			const options = (d as Extract<Dialog, { method: "select" }>).options;
+			assert.deepEqual(options, ["Reset to default (none)", "[ ] ~/agent/extensions/provider.js", "[ ] ~/agent/extensions/with-index", "Add a path…", "Done"]);
+			return options[1];
+		},
+		toggle("with-index"),
+		toggle("with-index"),
+		choose("Add a path"),
+		(d) => (assert.equal(d.method, "input"), join(t.root, "missing.js")),
+		choose("Add a path"),
+		(d) => (assert.equal(d.method, "input"), "~/extra.ts"),
+		(d) => {
+			const options = (d as Extract<Dialog, { method: "select" }>).options;
+			assert.ok(options.includes("[x] ~/agent/extensions/provider.js"));
+			assert.ok(options.includes("[ ] ~/agent/extensions/with-index"));
+			assert.ok(options.includes("[x] ~/extra.ts"));
+			return "Done";
+		},
+		choose("Save"),
+	]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /missing\.js does not exist/);
+	assert.deepEqual(t.saved(), { workerExtensions: ["~/agent/extensions/provider.js", "~/extra.ts"] });
+	const { config } = loadConfig(t.options);
+	assert.deepEqual(config.workerExtensions, [join(extDir, "provider.js"), join(t.root, "extra.ts")]);
+});
+
+test("Reset to default clears workerExtensions", async () => {
+	const t = setup({ workerExtensions: ["~/x.js"] });
+	await t.open([choose("workerExtensions:"), choose("Reset to default"), choose("Save")]);
+	assert.deepEqual(t.saved(), {});
 });

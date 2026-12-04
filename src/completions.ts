@@ -20,7 +20,7 @@ const SUBCOMMANDS: Completion[] = [
 const FLAGS = ["--model", "--thinking"];
 
 /** Suggestions for `/dream <args>`: subcommands, flags, then models or thinking levels after their flag. */
-export function dreamCompletions(text: string, models: readonly ModelChoice[]): Completion[] | null {
+export function dreamCompletions(text: string, models: readonly ModelChoice[], workerModels?: ReadonlySet<string>): Completion[] | null {
 	const lastSpace = text.lastIndexOf(" ");
 	const head = text.slice(0, lastSpace + 1);
 	const current = text.slice(lastSpace + 1);
@@ -33,7 +33,11 @@ export function dreamCompletions(text: string, models: readonly ModelChoice[]): 
 		items = models
 			.map((m) => ({ ref: `${m.provider}/${m.id}`, m }))
 			.filter(({ ref, m }) => ref.toLowerCase().includes(needle) || (m.name ?? "").toLowerCase().includes(needle))
-			.map(({ ref, m }) => ({ value: `${head}${ref} `, label: m.id, description: m.provider }));
+			.map(({ ref, m }) => ({
+				value: `${head}${ref} `,
+				label: m.id,
+				description: workerModels && !workerModels.has(ref) ? `${m.provider}, not available to the worker` : m.provider,
+			}));
 	} else if (previous === "--thinking") {
 		items = THINKING_LEVELS.filter((l) => l.startsWith(current)).map((l) => ({ value: `${head}${l} `, label: l }));
 	} else {

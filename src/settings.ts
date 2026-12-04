@@ -1,8 +1,10 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { existsSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import {
 	DEFAULT_SKIP_PREFIXES,
 	type Environment,
+	expandHome,
 	isModelRef,
 	NUMERIC_DEFAULTS,
 	type NumericKey,
@@ -13,8 +15,9 @@ import {
 } from "./config.ts";
 import type { ModelChoice } from "./completions.ts";
 import { writeAtomic } from "./files.ts";
+import { UNAVAILABLE_HINT } from "./worker-models.ts";
 
-type Kind = "model" | "thinking" | "number" | "text" | "list";
+type Kind = "model" | "thinking" | "number" | "text" | "list" | "extensions";
 
 interface Field {
 	key: string;
@@ -34,6 +37,7 @@ function fields(hostname: string | undefined): Field[] {
 		{ key: "thinking", kind: "thinking", fallback: "pi's default" },
 		{ key: "host", kind: "text", fallback: shortHost(hostname ?? osHostname()) },
 		...Object.entries(NUMERIC_DEFAULTS).map(([key, value]) => ({ key, kind: "number" as const, fallback: String(value) })),
+		{ key: "workerExtensions", kind: "extensions", fallback: "none" },
 		{ key: "skipSessionNamePrefixes", kind: "list", fallback: DEFAULT_SKIP_PREFIXES.map((p) => JSON.stringify(p)).join(", ") },
 		{ key: "sessionsDir", kind: "text", fallback: "pi's sessions folder" },
 	];
@@ -49,14 +53,63 @@ function line(field: Field, draft: Record<string, unknown>): string {
 	return value === undefined ? `${field.key}: ${field.fallback} (default)` : `${field.key}: ${show(value)}`;
 }
 
+/** Labels a model the worker cannot load, so picking it is a visible choice rather than a later failure. */
+const UNAVAILABLE_MARK = " (not available to the worker)";
+
+/** Lists the models the worker can use first, then the session's other models, marked. */
+function modelOptions(models: readonly ModelChoice[], workerModels: ReadonlySet<string> | undefined): string[] {
+	const refs = models.map((m) => `${m.provider}/${m.id}`);
+	if (!workerModels) return refs;
+	return [...refs.filter((r) => workerModels.has(r)), ...refs.filter((r) => !workerModels.has(r)).map((r) => r + UNAVAILABLE_MARK)];
+}
+
+const ADD_PATH = "Add a path…";
+const DONE = "Done";
+
+/** Stored as `~/…` when under home, so one config works on hosts with the same layout. */
+function tilde(path: string, home: string): string {
+	return path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+/** A toggle list over the discovered extensions, plus any path typed in; returns the chosen paths, or undefined to keep. */
+async function pickExtensions(ctx: ExtensionContext, current: unknown, candidates: readonly string[], home: string): Promise<unknown> {
+	const chosen = new Set((Array.isArray(current) ? (current as string[]) : []).map((p) => tilde(expandHome(p, home), home)));
+	const known = candidates.map((p) => tilde(p, home));
+	const reset = `${RESET} (none)`;
+	for (;;) {
+		const listed = [...known, ...[...chosen].filter((p) => !known.includes(p))];
+		const rows = listed.map((p) => `${chosen.has(p) ? "[x]" : "[ ]"} ${p}`);
+		const title = `workerExtensions: extensions the worker loads, for providers it lacks (${chosen.size} selected)`;
+		const choice = await ctx.ui.select(title, [reset, ...rows, ADD_PATH, DONE]);
+		if (choice === undefined) return undefined;
+		if (choice === reset) return null;
+		if (choice === DONE) return chosen.size > 0 ? [...chosen] : null;
+		if (choice === ADD_PATH) {
+			const typed = (await ctx.ui.input("Extension path:", "~/.pi/agent/extensions/"))?.trim();
+			if (!typed) continue;
+			if (!existsSync(expandHome(typed, home))) ctx.ui.notify(`pi-dream: ${typed} does not exist.`, "error");
+			else chosen.add(tilde(expandHome(typed, home), home));
+			continue;
+		}
+		const path = listed[rows.indexOf(choice)];
+		if (path === undefined) continue;
+		if (chosen.has(path)) chosen.delete(path);
+		else chosen.add(path);
+	}
+}
+
 /** Asks for one setting's new value; undefined keeps it, null resets it to the default. */
-async function pick(ctx: ExtensionContext, field: Field, current: unknown, models: readonly ModelChoice[]): Promise<unknown> {
+async function pick(ctx: ExtensionContext, field: Field, current: unknown, models: readonly ModelChoice[], workerModels: ReadonlySet<string> | undefined): Promise<unknown> {
 	const reset = `${RESET} (${field.fallback})`;
 	if (field.kind === "model" || field.kind === "thinking") {
-		const values = field.kind === "model" ? models.map((m) => `${m.provider}/${m.id}`) : [...THINKING_LEVELS];
+		const values = field.kind === "model" ? modelOptions(models, workerModels) : [...THINKING_LEVELS];
 		const choice = await ctx.ui.select(`${field.key} (now ${current === undefined ? field.fallback : show(current)})`, [reset, ...values]);
 		if (choice === undefined) return undefined;
-		return choice === reset ? null : choice;
+		if (choice === reset) return null;
+		if (!choice.endsWith(UNAVAILABLE_MARK)) return choice;
+		const model = choice.slice(0, -UNAVAILABLE_MARK.length);
+		ctx.ui.notify(`pi-dream: ${model} is ${UNAVAILABLE_HINT}; /dream will refuse it until then.`, "warning");
+		return model;
 	}
 	const choice = await ctx.ui.select(`${field.key} (now ${current === undefined ? field.fallback : show(current)})`, [reset, SET]);
 	if (choice === undefined) return undefined;
@@ -85,7 +138,14 @@ function compact(draft: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** `/dream config`: one menu of every setting, saved to config.json only on Save. */
-export async function runSettings(ctx: ExtensionContext, environment: Environment, models: readonly ModelChoice[]): Promise<void> {
+export interface SettingsSources {
+	models: readonly ModelChoice[];
+	workerModelsFor: (extensions: readonly string[]) => Promise<Set<string> | undefined>;
+	/** Extensions found on this host, offered in the workerExtensions picker. */
+	extensions: readonly string[];
+}
+
+export async function runSettings(ctx: ExtensionContext, environment: Environment, sources: SettingsSources): Promise<void> {
 	const dirs = resolveDirs(environment);
 	const warnings: string[] = [];
 	const draft: Record<string, unknown> = { ...readConfigFile(dirs.configFile, warnings) };
@@ -115,7 +175,11 @@ export async function runSettings(ctx: ExtensionContext, environment: Environmen
 		}
 		const field = all[options.indexOf(choice)];
 		if (!field) continue;
-		const value = await pick(ctx, field, draft[field.key], models);
+		const extensions = Array.isArray(draft.workerExtensions) ? (draft.workerExtensions as string[]).map((p) => expandHome(p, dirs.home)) : [];
+		const value =
+			field.kind === "extensions"
+				? await pickExtensions(ctx, draft[field.key], sources.extensions, dirs.home)
+				: await pick(ctx, field, draft[field.key], sources.models, field.kind === "model" ? await sources.workerModelsFor(extensions) : undefined);
 		if (value === null) delete draft[field.key];
 		else if (value !== undefined) draft[field.key] = value;
 	}

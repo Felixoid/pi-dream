@@ -32,3 +32,8 @@ test("a flag already given is not offered again, and subcommands take no argumen
 	assert.equal(values("cancel "), null);
 	assert.equal(values("config "), null);
 });
+
+test("a model the worker cannot load is marked in its suggestion", () => {
+	const items = dreamCompletions("--model ", MODELS, new Set(["anthropic/claude-x"]));
+	assert.deepEqual(items?.map((c) => c.description), ["anthropic", "github-copilot, not available to the worker"]);
+});

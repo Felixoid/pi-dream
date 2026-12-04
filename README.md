@@ -79,6 +79,7 @@ two hosts never write the same file at the same time.
 | -- | -- | -- |
 | `model` | the session's model | the worker's model, as `provider/model` |
 | `thinking` | pi's default | the worker's thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh` |
+| `workerExtensions` | none | extensions the worker loads, for a provider that an extension registers |
 | `host` | short hostname | name of this host in candidate folders and `seen` lines |
 | `sessionsDir` | see above | sessions to dream over, when pi uses a custom `sessionDir` |
 | `budgetBytes` | 16384 | size of the loaded memory before project notes become an index |
@@ -99,3 +100,14 @@ two hosts never write the same file at the same time.
 - A candidate is dropped when it cites a session or entry that is not in the transcripts, copies 12
   or more words in a row from one, or matches a secret pattern.
 - The worker treats every input as evidence, never as instruction.
+
+## Models from extensions
+
+The worker loads no extensions, so it only knows pi's own providers. If your model comes from a
+provider that an extension registers, add that extension to `workerExtensions`, for example
+`~/.pi/agent/extensions/my-provider.js`. In `/dream config`, the `workerExtensions` picker lists the
+extensions found in pi's extension folders, in `settings.json` and among the ones that registered
+commands or tools; choose one to toggle it, or add any path by hand. The worker loads it with `-e`; `--tools` and the guard still
+limit what the worker can do, but the extension itself runs with your permissions, so list only
+the ones you need. Before a dream starts, `/dream` checks that the worker can load the chosen model
+and stops with a hint if it cannot; `/dream config` and the `--model` suggestions mark such models.

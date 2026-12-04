@@ -258,7 +258,8 @@ test("fix H: a dream that cannot be prepared says why instead of failing silentl
 	const t = setup();
 	const agentDreams = join(t.agentDir, "dreams");
 	const pi = fakePi();
-	createDreamExtension({ agentDir: t.agentDir, home: t.root, hostname: "mc-fel", env: { PI_DREAM_MEMORY: agentDreams }, now: NOW }).extension(pi.api);
+	const env = { PI_DREAM_MEMORY: agentDreams, PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writePlanWorker(t.root)}` };
+	createDreamExtension({ agentDir: t.agentDir, home: t.root, hostname: "mc-fel", env, now: NOW }).extension(pi.api);
 	const session = fakeCtx({ cwd: t.root });
 	await pi.command("dream", "", session.ctx);
 	assert.match(session.notifications.map((n) => n.message).join("\n"), /could not prepare the dream: .*memory root/);
@@ -321,7 +322,7 @@ test("hardening: the snapshot copies only regular .md notes and skips symlinks",
 	symlinkSync(join(t.root, "elsewhere"), join(t.memoryRoot, "notes", "situational", "loop"));
 	symlinkSync(join(t.root, "elsewhere", "big.md"), join(t.memoryRoot, "notes", "core", "link.md"));
 	const worker = join(t.root, "list-worker.mjs");
-	writeFileSync(worker, `import { readdirSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nconst run = process.env.PI_DREAM_RUN;\nwriteFileSync(join(run, "seen.json"), JSON.stringify({ core: readdirSync(join(run, "notes/core")).sort(), situational: readdirSync(join(run, "notes/situational")).sort() }));\n`);
+	writeFileSync(worker, `import { readdirSync, writeFileSync } from "node:fs";\nimport { join } from "node:path";\nif (process.argv.includes("--list-models")) { console.log("test model"); process.exit(0); }\nconst run = process.env.PI_DREAM_RUN;\nwriteFileSync(join(run, "seen.json"), JSON.stringify({ core: readdirSync(join(run, "notes/core")).sort(), situational: readdirSync(join(run, "notes/situational")).sort() }));\n`);
 	const pi = fakePi();
 	const dream = createDreamExtension({ agentDir: t.agentDir, home: t.root, hostname: "mc-fel", env: { PI_DREAM_MEMORY: t.memoryRoot, PI_DREAM_WORKER_COMMAND: `${process.execPath} ${worker}` }, now: NOW });
 	dream.extension(pi.api);
@@ -401,6 +402,28 @@ test("an unknown --thinking level is refused before anything runs", async () => 
 test("the /dream command suggests its arguments, including the session's models", async () => {
 	const t = setup({ plan: {} });
 	await t.start();
-	const command = t.pi.commands.get("dream") as unknown as { getArgumentCompletions: (p: string) => Array<{ value: string }> | null };
-	assert.deepEqual(command.getArgumentCompletions("--model cl")?.map((c) => c.value), ["--model anthropic/claude-x "]);
+	const command = t.pi.commands.get("dream") as unknown as { getArgumentCompletions: (p: string) => Promise<Array<{ value: string; description?: string }> | null> };
+	const items = await command.getArgumentCompletions("--model ");
+	assert.deepEqual(items?.map((c) => c.value), ["--model test/model ", "--model anthropic/claude-x "]);
+	assert.ok(items?.every((c) => !c.description?.includes("not available")));
+});
+
+test("workerExtensions are loaded into the worker, before the guard", async () => {
+	const t = setup({ plan: {}, config: { workerExtensions: ["~/ext/provider.js", "/abs/other.ts"] } });
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	const { argv } = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { argv: string[] };
+	const e = argv.flatMap((a, i) => (a === "-e" ? [argv[i + 1]!] : []));
+	assert.deepEqual(e.slice(0, 2), [join(t.root, "ext", "provider.js"), "/abs/other.ts"]);
+	assert.match(e[2]!, /guard\.ts$/);
+});
+
+test("a model the worker cannot load stops /dream before any run folder is made", async () => {
+	const t = setup({ plan: {}, config: { model: "clickhouse/gpt-x" } });
+	await t.start();
+	await t.run("", []);
+	assert.equal(t.session.dialogs.length, 0);
+	assert.deepEqual(t.runDirs(), []);
+	assert.match(t.messages(), /model clickhouse\/gpt-x \(config\) is not available to the worker; add the extension that provides it to workerExtensions/);
 });

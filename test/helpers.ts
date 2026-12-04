@@ -25,6 +25,9 @@ export function fakePi(): FakePi {
 		registerCommand(name: string, options: { handler: (args: string, ctx: any) => Promise<void> | void }) {
 			commands.set(name, options);
 		},
+		getCommands: () => [],
+		getAllTools: () => [],
+		getSettings: () => ({}),
 	};
 	return {
 		api,
@@ -169,6 +172,11 @@ export function writeFakeWorker(dir: string): string {
 		path,
 		`import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+if (process.argv.includes("--list-models")) {
+  console.log("provider  model  context");
+  for (const row of (process.env.FAKE_MODELS ?? "test model,anthropic claude-x,config model,flag model").split(",")) console.log(row);
+  process.exit(0);
+}
 const run = process.env.PI_DREAM_RUN;
 const out = process.env.PI_DREAM_OUT;
 const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md"));
@@ -208,6 +216,11 @@ export function writePlanWorker(dir: string): string {
 		path,
 		`import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+if (process.argv.includes("--list-models")) {
+  console.log("provider  model  context");
+  for (const row of (process.env.FAKE_MODELS ?? "test model,anthropic claude-x,config model,flag model").split(",")) console.log(row);
+  process.exit(0);
+}
 const run = process.env.PI_DREAM_RUN;
 const out = process.env.PI_DREAM_OUT;
 writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts: readdirSync(join(run, "transcripts")).sort() }));

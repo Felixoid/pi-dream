@@ -2,7 +2,8 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type ModelChoice, dreamCompletions } from "./completions.ts";
-import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable } from "./config.ts";
+import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable, resolveDirs } from "./config.ts";
+import { discoverExtensions } from "./discover.ts";
 import {
 	acquireDreamLock,
 	type DreamPlan,
@@ -21,6 +22,7 @@ import { readMemory, renderMemory } from "./loader.ts";
 import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
 import { runSettings } from "./settings.ts";
+import { listWorkerModels, UNAVAILABLE_HINT } from "./worker-models.ts";
 import { eligibleSessions, loadState, markDreamed } from "./sessions.ts";
 
 const SECTION = "dream_memory";
@@ -106,6 +108,17 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 	let running: { worker: Worker; finished: Promise<void> } | undefined;
 	/** Captured at session start, since argument completion gets no context. */
 	let models: ModelChoice[] = [];
+	/** The worker's model list per extension set; listing spawns pi, so it is done once per session. */
+	const workerModelCache = new Map<string, Promise<Set<string> | undefined>>();
+	const workerModelsFor = (extensions: readonly string[]): Promise<Set<string> | undefined> => {
+		const key = JSON.stringify(extensions);
+		let cached = workerModelCache.get(key);
+		if (!cached) {
+			cached = listWorkerModels(env, extensions);
+			workerModelCache.set(key, cached);
+		}
+		return cached;
+	};
 	const now = () => (options.now ?? (() => new Date()))();
 	const env = options.env ?? process.env;
 
@@ -141,12 +154,18 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 
 		pi.registerCommand("dream", {
 			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] | cancel | config)",
-			getArgumentCompletions: (prefix) => dreamCompletions(prefix, models),
+			getArgumentCompletions: async (prefix) => dreamCompletions(prefix, models, await workerModelsFor(loadConfig(options).config.workerExtensions)),
 			handler: async (args, ctx) => {
 				const parsed = parseDreamArgs(args);
 				if (parsed.subcommand === "config") {
 					if (!ctx.hasUI) return;
-					return runSettings(ctx, options, availableModels(ctx));
+					const extensions = await discoverExtensions({
+						agentDir: resolveDirs(options).agentDir,
+						cwd: ctx.cwd,
+						settingsExtensions: extensionSettings(pi),
+						sourcePaths: [...pi.getCommands(), ...pi.getAllTools()].map((item) => item.sourceInfo.path),
+					});
+					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions });
 				}
 				if (parsed.subcommand === "cancel") {
 					if (!running) return tell(ctx, "pi-dream: no dream is running.");
@@ -205,6 +224,13 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 
 	/** Returns true once the worker runs in the background; the lock is then released when it finishes. */
 	async function dream(ctx: ExtensionContext, cfg: DreamConfig, model: Chosen, thinking: Chosen, release: () => Promise<void>): Promise<boolean> {
+		if (model.value) {
+			const workerModels = await listWorkerModels(env, cfg.workerExtensions);
+			if (workerModels && !workerModels.has(model.value)) {
+				tell(ctx, `pi-dream: model ${model.value} (${model.source}) is ${UNAVAILABLE_HINT}.`, "error");
+				return false;
+			}
+		}
 		await pruneRuns(cfg.dreamDir, cfg.keepRuns - 1);
 		const stateFile = join(cfg.dreamDir, "state.json");
 		const { state, warning } = await loadState(stateFile);
@@ -229,6 +255,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		}
 		const timeoutMs = cfg.workerTimeoutMinutes * 60_000;
 		const worker = startWorker(plan, {
+			extensions: cfg.workerExtensions,
 			env,
 			timeoutMs,
 			...(model.value ? { model: model.value } : {}),
@@ -281,6 +308,15 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 	}
 
 	return { extension, settled: async () => running?.finished };
+}
+
+function extensionSettings(pi: ExtensionAPI): string[] {
+	try {
+		const value = (pi.getSettings() as { extensions?: unknown }).extensions;
+		return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+	} catch {
+		return [];
+	}
 }
 
 function availableModels(ctx: ExtensionContext): ModelChoice[] {

@@ -19,7 +19,7 @@ export const NUMERIC_DEFAULTS = {
 export type NumericKey = keyof typeof NUMERIC_DEFAULTS;
 export const NUMERIC_KEYS = Object.keys(NUMERIC_DEFAULTS) as NumericKey[];
 export const DEFAULT_SKIP_PREFIXES = ["agent_team "];
-const KNOWN_KEYS = new Set<string>(["host", "sessionsDir", "skipSessionNamePrefixes", "model", "thinking", ...NUMERIC_KEYS]);
+const KNOWN_KEYS = new Set<string>(["host", "sessionsDir", "skipSessionNamePrefixes", "model", "thinking", "workerExtensions", ...NUMERIC_KEYS]);
 
 export interface DreamConfig extends Record<NumericKey, number> {
 	/** Home folder; dot folders in it count as projects outside Git. */
@@ -36,6 +36,8 @@ export interface DreamConfig extends Record<NumericKey, number> {
 	model?: string;
 	/** The worker's thinking level; unset means pi's default. */
 	thinking?: ThinkingLevel;
+	/** Extensions the worker loads, for providers it would otherwise lack; it loads no others. */
+	workerExtensions: string[];
 }
 
 export interface Environment {
@@ -46,7 +48,7 @@ export interface Environment {
 	env?: Record<string, string | undefined>;
 }
 
-function expandHome(path: string, home: string): string {
+export function expandHome(path: string, home: string): string {
 	if (path === "~") return home;
 	if (path.startsWith("~/")) return join(home, path.slice(2));
 	return resolve(path);
@@ -124,8 +126,14 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 		host: shortHost(typeof raw.host === "string" ? raw.host : (environment.hostname ?? osHostname())),
 		sessionsDir: env.PI_CODING_AGENT_SESSION_DIR ? expandHome(env.PI_CODING_AGENT_SESSION_DIR, dirs.home) : (configuredSessions ?? join(dirs.agentDir, "sessions")),
 		skipSessionNamePrefixes: [...DEFAULT_SKIP_PREFIXES],
+		workerExtensions: [],
 		...NUMERIC_DEFAULTS,
 	};
+	if (raw.workerExtensions !== undefined) {
+		const value = raw.workerExtensions;
+		if (Array.isArray(value) && value.every((v) => typeof v === "string")) config.workerExtensions = value.map((p) => expandHome(p, dirs.home));
+		else warnings.push(`${file}: workerExtensions must be a list of paths, using none`);
+	}
 	if (raw.skipSessionNamePrefixes !== undefined) {
 		const value = raw.skipSessionNamePrefixes;
 		if (Array.isArray(value) && value.every((v) => typeof v === "string")) config.skipSessionNamePrefixes = value;
