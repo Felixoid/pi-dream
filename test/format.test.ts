@@ -133,6 +133,46 @@ test("invalid candidates are rejected with the field named", () => {
 	}
 });
 
+test("unquoted frontmatter values YAML would reject still parse as text", () => {
+	const idea = (name: string) =>
+		`---\naction: idea\ntarget: extension\nname: ${name}\nchange: revise\nupstream: true\nevidence:\n  - "${EVIDENCE}"\nrationale: r\n---\n## Problem\np\n`;
+	const cases: Array<[string, string]> = [
+		["@the-forge-flow/gh-pi", "@the-forge-flow/gh-pi"],
+		["Rule 3: If user is upset and too harsh, probably it's time to suggest a break", "Rule 3: If user is upset and too harsh, probably it's time to suggest a break"],
+		['`py-yank` says "hi": twice', '`py-yank` says "hi": twice'],
+	];
+	for (const [written, expected] of cases) {
+		const result = parseCandidate(idea(written));
+		assert.ok(result.ok, result.ok ? "" : result.error);
+		assert.equal(result.candidate.idea?.name, expected);
+	}
+});
+
+test("an unquoted rationale YAML would reject still parses as text", () => {
+	const support = (rationale: string) =>
+		`---\naction: support\ntarget: notes/core/x.md\nevidence:\n  - "${EVIDENCE}"\nrationale: ${rationale}\n---\n`;
+	const cases: Array<[string, string]> = [
+		[
+			"Seen again outside ClickHouse: finding the failure signature first would have saved a round.",
+			"Seen again outside ClickHouse: finding the failure signature first would have saved a round.",
+		],
+		['"Ask first" saved a detour.', '"Ask first" saved a detour.'],
+		["'Ask first' saved a detour.", "'Ask first' saved a detour."],
+		["A long line that wraps\n  onto a second line: with a colon", "A long line that wraps onto a second line: with a colon"],
+	];
+	for (const [written, expected] of cases) {
+		const result = parseCandidate(support(written));
+		assert.ok(result.ok, result.ok ? "" : result.error);
+		assert.equal(result.candidate.rationale, expected);
+	}
+});
+
+test("a frontmatter error that quoting cannot fix reports the original error", () => {
+	const result = parseCandidate(`---\naction: support\ntarget: notes/core/x.md\nevidence:\n  - "${EVIDENCE}"\n   - broken\nrationale: r\n---\n`);
+	assert.ok(!result.ok);
+	assert.match(result.error, /^frontmatter: /);
+});
+
 test("SSH and HTTPS remotes normalize to the same project key", () => {
 	assert.equal(normalizeRemote("git@github.com:ClickHouse/ClickHouse.git"), "github.com/clickhouse/clickhouse");
 	assert.equal(normalizeRemote("https://github.com/ClickHouse/ClickHouse"), "github.com/clickhouse/clickhouse");
