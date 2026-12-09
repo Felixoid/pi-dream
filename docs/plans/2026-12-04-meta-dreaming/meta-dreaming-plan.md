@@ -1,13 +1,16 @@
 # Meta-dreaming: a dream that learns from its own outcomes
 
-Status: idea, not started. Written 2026-12-04.
+Status: idea, not started. Written 2026-12-04, updated 2026-12-09.
 
 ## Why
 
 A dream already sees `rejected/`, but only to avoid proposing the same thing twice. It never learns
 how its proposals fared: which kinds you approve, which you reject and why, what you change before
-approving. Pi-dream is listed in the tooling inventory as "yours", so a dream can already propose
-ideas for pi-dream itself, but only from session friction, not from its own track record.
+approving.
+
+Approved ideas also go nowhere on their own. On 2026-12-09 `ideas/` held 25 ideas and none was done:
+`/dream ideas` only puts a prompt in the editor, and nothing picks an idea up. The loop stalls at the
+operator. The goal is a loop that runs without one: dream, propose, build, check the outcome, learn.
 
 ## Signals
 
@@ -15,30 +18,48 @@ ideas for pi-dream itself, but only from session friction, not from its own trac
   skipped again and again.
 - Filing outcomes: candidates dropped at filing, with the reason (bad citation, copied text,
   unknown project, over the limit).
-- Ideas: done or dropped, and whether the friction stopped after a done idea.
+- Ideas: built, done or dropped, and whether the friction stopped after a done idea.
 - Run records: coverage and the skipped friction groups from each `worker.log`.
 
 ## Layers, cheapest first
 
 ### 1. Outcome log (do first)
 
-- Review and filing append one JSON line per event to `memory/outcomes/<host>.jsonl`: date, action,
-  note kind or idea target, outcome, reason, whether it was edited, and a rough edit summary
-  (shorter, kind changed, `when` line rewritten).
-- One file per host, so synced hosts never write the same file.
-- The dream gives the worker `context/outcomes.md`: a short summary of recent outcomes with the
-  rejection reasons grouped, for example "situational notes: 7 proposed, 3 rejected as too niche".
+- A new `src/outcomes.ts` appends one JSON line per event to `memory/outcomes/<host>.jsonl`: date,
+  source (review, filing, ideas, builder), action, note kind or idea target, outcome, reason, and an
+  edit summary when the user edited before approving (kind changed, `when` rewritten, body shorter
+  or longer, projects changed). Only the summary, not the diff: the approved note stays in
+  `notes/` anyway.
+- The host in the file name is the host that wrote the event, so synced hosts never write the same
+  file. `config.ts` creates `outcomes/` with the other folders.
+- Hook points:
+  - review (`src/review.ts`): approve, edit, reject, and skip, which leaves no trace today.
+    `ReviewContext` needs the host.
+  - filing (`fileCandidates` in `src/dream.ts`): dropped candidates, with the free text reason
+    mapped to a category (limit, citation, verbatim, secret, invalid, target); supports applied
+    straight to a note.
+  - ideas (`src/ideas.ts`): done and dropped.
+  - run: the `skipped <group>: <reason>` lines from `worker.log`.
+- Rejection reasons come from a pick list (too niche, belongs to a project, outdated, duplicate,
+  wrong) plus "other" with free text. Past reasons such as "Too situational", "tooooooo nische" and
+  "meh?" show that free text alone splits one cause into many spellings.
+- The dream gives the worker `context/outcomes.md`: recent events grouped by kind with their
+  reasons, for example "situational notes: 7 proposed, 3 rejected as too niche". The raw JSONL is not
+  copied into the run.
 - Show reasons and patterns, not an acceptance score, so the worker calibrates instead of chasing
   approval.
+- Backfill once from `rejected/` and the done or dropped ideas, so the first summary is not empty.
 
-### 2. Self-ideas (when the log shows a pattern)
+### 2. Self-ideas
 
-- A new idea target, `dream`: the worker proposes changes to its own prompts or defaults, citing
-  outcome patterns, for example "the last 5 rejections say too niche; raise the bar for
-  situational notes".
-- `/dream ideas`, "Work on it": a normal session edits pi-dream's source under the usual rules
-  (plan first, the user commits). The change is code, versioned and visible.
-- Needs a second evidence type: outcome events instead of transcript entries.
+This already happens through the normal idea path: `ideas/idea-dream-approved-ideas-builder.md` is
+a dream's own proposal for the builder below. What is missing:
+
+- The dream cites outcome patterns, not only session friction, for example "the last 5 rejections
+  say too niche; raise the bar for situational notes". That needs a second evidence type, outcome
+  events instead of transcript entries, and filing must validate it.
+- pi-dream must count as the user's own code (see Ownership), so its ideas reach the builder instead
+  of becoming upstream drafts.
 
 ### 3. Dream notes (decide after 50 to 100 outcomes)
 
@@ -48,19 +69,81 @@ ideas for pi-dream itself, but only from session friction, not from its own trac
   approved by the user.
 - Improves the dream without code changes.
 
+## Closing the loop: the builder
+
+### Ownership comes first
+
+`owner()` in `src/tooling.ts` marks every `origin === "package"` item as upstream. pi-dream is
+loaded as a local-path package (`../../Space/Felixoid/github/Felixoid/pi-dream` in settings), so the
+inventory lists it as `(package, upstream)`, and so is `@felixoid/py-yank`, whose source lives in
+the sibling checkout `~/Space/Felixoid/github/Felixoid/pi-yank`. Its fence parser idea was rejected
+as "already fixed", which a look at the source would have caught.
+
+- A local-path package is yours, with its source at that path.
+- An npm package is yours when a sibling checkout's `package.json` has the same name.
+- An `ownedSources` map in the config overrides both.
+- The inventory line names the source checkout, so ideas and the builder point at it.
+- Idea files already filed with a wrong `upstream` flag are fixed by hand.
+
+### Who and when
+
+- A third worker, the builder, separate from the dream worker; the dream worker stays read-only.
+- It runs after an idea is approved, or on the same idle trigger as dreams; one idea per run, with a
+  time and token budget.
+- It skips an idea whose target and rule or file match another open idea, and proposes a merge
+  instead. Two hosts dreaming at once can propose the same change (two Rule 3 revisions on
+  2026-12-09).
+- The idea file records the build: `status: built`, the branch or draft path, the test result.
+
+### Routing by owner
+
+- Yours (pi-dream, your skills, extensions and packages): a branch in a git worktree of the source
+  checkout, with tests run.
+- AGENTS.md rules: a proposed diff only. Rules steer every session, so they keep a human gate the
+  longest.
+- Upstream: a drafted issue or PR description next to the idea, never posted; or a local workaround
+  in your own config, with the upstream part marked drafted.
+
+### Stages toward no operator
+
+| Stage | Builder does | Operator does | Moves on when |
+| --- | --- | --- | --- |
+| A | prepares the change in a worktree | reviews, commits, pushes | builds are mostly accepted unedited |
+| B | applies low-risk owned changes (skill or prompt text, pi-dream prompts), reverts on failure | is notified, may veto or revert | reverts stay rare |
+| C | applies anything a policy note allows | audits now and then | end state |
+
+The outcome log is the evidence for each step: built, accepted unedited, edited, reverted.
+
+### What the operator-free end needs
+
+- A success signal that does not come from the user: did the friction behind a done idea come back
+  in later sessions? Recurring friction and reverts are the two signals the loop can measure alone.
+- A written carve-out in the standing rules. Rule 0 (plan first), Rule 1 (the user does git) and
+  Rule 9 (never publish) block stages B and C as written. For example: "the builder may commit to
+  `dream/*` branches of pi-dream and my skills repo; it never pushes or posts". Publishing anything
+  needs its own explicit rule.
+- Upstream ideas (20 of 25 on 2026-12-09) never close without a human or a posting permission;
+  local workarounds are the only autonomous path for them.
+
+## First milestone
+
+1. Ownership fix in `src/tooling.ts`.
+2. Layer 1: outcome log, `context/outcomes.md`, pick list for reasons, backfill.
+3. Builder stage A on owned targets; the first idea it builds is the builder idea itself.
+
 ## Risks
 
 - Optimizing for approval: a worker that sees acceptance rates may propose only safe, generic
   notes. Keep the summary about reasons, never a rate to beat.
-- Too little data: about 25 reviewed proposals so far, most rejection reasons one word. Layers 2 and
-  3 need volume; layer 1 starts collecting it.
-- A feedback loop on its own prompt: every change still passes review, and layer 2 keeps changes
-  in versioned code.
+- Too little data: layers 2 and 3 and stage B need volume; layer 1 starts collecting it. No idea has
+  been built yet, even by hand, so nobody knows if ideas are good enough to build unsupervised.
+- A feedback loop on its own prompt: every change still passes review until stage C, and changes
+  to pi-dream stay in versioned code.
 - Evidence format: dream notes and dream ideas cite review events, so filing must validate a second
   kind of citation.
 
 ## Open questions
 
-- Should a rejection reason be required to be longer than one word, or offered as a short pick
-  list (too niche, belongs to a project, outdated, duplicate, wrong), so the log groups cleanly?
-- Should an approval after an edit record the diff itself, or only the summary?
+- Where does the builder run: inside the dream run after filing, or as its own `/dream build`
+  command and idle trigger?
+- How long after a done idea does the loop wait before it decides whether the friction stopped?
