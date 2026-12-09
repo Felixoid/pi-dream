@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml, YAMLParseError } from "yaml";
 
 export const NOTE_KINDS = ["core", "situational", "project"] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
@@ -109,13 +109,54 @@ export function splitFrontmatter(text: string): { data: Record<string, unknown>;
 	if (!match) return { error: "frontmatter: missing --- block at the start" };
 	let data: unknown;
 	try {
-		data = parseYaml(match[1] ?? "", { schema: "failsafe" });
+		data = parseFrontmatterYaml(match[1] ?? "");
 	} catch (error) {
 		return { error: `frontmatter: ${(error as Error).message.split("\n")[0]}` };
 	}
 	if (data === null || data === undefined) data = {};
 	if (typeof data !== "object" || Array.isArray(data)) return { error: "frontmatter: expected key: value pairs" };
 	return { data: data as Record<string, unknown>, body: text.slice(match[0].length) };
+}
+
+type YamlValue = ReturnType<typeof parseYaml>;
+
+const TOP_LEVEL_SCALAR = /^([A-Za-z_][\w-]*):[ \t]+(\S.*)$/;
+const CONTINUATION = /^[ \t]+\S/;
+
+/**
+ * Rewrites the top-level `key: value` entry around line `index`, with its indented continuation
+ * lines, as one double-quoted line; false when that entry has no inline value.
+ */
+function quoteScalarEntry(lines: string[], index: number): boolean {
+	let start = index;
+	while (start > 0 && CONTINUATION.test(lines[start] ?? "")) start--;
+	const [, key, value] = TOP_LEVEL_SCALAR.exec(lines[start] ?? "") ?? [];
+	if (!key || !value) return false;
+	let end = start + 1;
+	while (end < lines.length && CONTINUATION.test(lines[end] ?? "")) end++;
+	const text = [value, ...lines.slice(start + 1, end)].map((line) => line.trim()).join(" ");
+	lines.splice(start, end - start, `${key}: ${JSON.stringify(text)}`);
+	return true;
+}
+
+/**
+ * Models write values like `name: @scope/pkg`, `name: Rule 3: text` or `rationale: "Ask" first`
+ * unquoted, which YAML rejects. Each failing top-level entry gets quoted and parsed again; any
+ * other error is the original one.
+ */
+function parseFrontmatterYaml(source: string): YamlValue {
+	const lines = source.split(/\r?\n/);
+	let firstError: unknown;
+	for (let attempt = 0; attempt <= lines.length; attempt++) {
+		try {
+			return parseYaml(lines.join("\n"), { schema: "failsafe" });
+		} catch (error) {
+			firstError ??= error;
+			const index = error instanceof YAMLParseError ? (error.linePos?.[0].line ?? 0) - 1 : -1;
+			if (index < 0 || !quoteScalarEntry(lines, index)) break;
+		}
+	}
+	throw firstError;
 }
 
 /** Frontmatter is parsed with the failsafe schema, so every scalar arrives as a string. */

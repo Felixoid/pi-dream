@@ -182,8 +182,10 @@ Read notes/, candidates/, rejected/ and the standing rules first.
 ## Output
 
 Write each proposal as its own file in ${input.outDir}/, named <short-slug>.md (lowercase words and
-dashes). Write nowhere else. When done, reply with how many notes and ideas you wrote, then one
-line per friction group you did not turn into an idea, as "skipped <group>: <reason>".
+dashes). Write nowhere else. Frontmatter is YAML: double-quote any value that starts with @, \`,
+[, {, *, &, !, |, >, %, or a quote, or that contains ": " or " #". When done, reply with how many
+notes and ideas you wrote, then one line per friction group you did not turn into an idea, as
+"skipped <group>: <reason>".
 
 A new note:
 
@@ -191,7 +193,7 @@ A new note:
 action: new
 evidence:
   - "${input.host} 2026-11-30 <session-id> <entry-id>: the user asked whether the fix was getting too complex"
-rationale: One line on why this deserves to be a lesson.
+rationale: "One line on why this deserves to be a lesson."
 ---
 ---
 kind: core
@@ -213,7 +215,7 @@ action: support
 target: notes/core/<slug>.md
 evidence:
   - "..."
-rationale: ...
+rationale: "..."
 ---
 
 revise has target plus the whole new note in the body, like new. merge lists the notes it combines
@@ -227,7 +229,7 @@ sources:
   - notes/core/<b>.md
 evidence:
   - "..."
-rationale: ...
+rationale: "..."
 ---
 ---
 kind: core
@@ -241,12 +243,12 @@ An idea names its target (agents-rule, skill, prompt-template or extension), the
 ---
 action: idea
 target: skill
-name: <skill name>
+name: "<skill name>"
 change: revise
 upstream: false
 evidence:
   - "..."
-rationale: ...
+rationale: "..."
 ---
 ## Problem
 What goes wrong today, in a few lines.
