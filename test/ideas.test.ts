@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
 import { type Candidate, type Idea, parseCandidate, parseIdeaFile, serializeCandidate, serializeIdeaFile } from "../src/format.ts";
-import { toolingInventory } from "../src/tooling.ts";
+import { localPackageRoots, toolingInventory } from "../src/tooling.ts";
 import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
 const IDEA: Idea = {
@@ -156,6 +156,31 @@ test("a local idea's work prompt asks for a plan first", async () => {
 	const s = await t.command("dream", "ideas", [choose("revise skill"), choose("Work on it")]);
 	assert.match(s.editorText[0]!, /Plan the change first and wait for my approval before editing files\./);
 	assert.ok(existsSync(join(t.memoryRoot, "ideas", "local.md")));
+});
+
+test("a package loaded from a local path, or from npm with its checkout at hand, is the user's", () => {
+	const sources = [
+		{ path: "/Users/u/src/pi-dream/index.ts", scope: "user", origin: "package", source: "../../src/pi-dream", baseDir: "/Users/u/src/pi-dream" },
+		{ path: "/Users/u/.pi/agent/npm/node_modules/@u/yank/yank.ts", scope: "user", origin: "package", source: "npm:@u/yank@0.4.3", baseDir: "/Users/u/.pi/agent/npm/node_modules/@u/yank" },
+		{ path: "/Users/u/.pi/agent/npm/node_modules/pi-lens/index.ts", scope: "user", origin: "package", source: "npm:pi-lens", baseDir: "/Users/u/.pi/agent/npm/node_modules/pi-lens" },
+		{ path: "/Users/u/.pi/agent/git/github.com/o/kit/index.ts", scope: "user", origin: "package", source: "git:github.com/o/kit", baseDir: "/Users/u/.pi/agent/git/github.com/o/kit" },
+	];
+	assert.deepEqual(localPackageRoots(sources), ["/Users/u/src/pi-dream"]);
+	const text = toolingInventory(
+		[
+			{ name: "dream", description: "Dream", source: "extension", sourceInfo: sources[0]! },
+			{ name: "y", description: "Yank", source: "extension", sourceInfo: sources[1]! },
+			{ name: "lens", description: "Lens", source: "extension", sourceInfo: sources[2]! },
+			{ name: "kit", description: "Kit", source: "extension", sourceInfo: sources[3]! },
+		],
+		[],
+		"/Users/u",
+		{ checkouts: new Map([["@u/yank", "/Users/u/src/pi-yank"]]) },
+	);
+	assert.match(text, /- ~\/src\/pi-dream\/index\.ts \(yours\)\n/);
+	assert.match(text, /- ~\/\.pi\/agent\/npm\/node_modules\/@u\/yank\/yank\.ts \(yours, source at ~\/src\/pi-yank\)\n/);
+	assert.match(text, /- ~\/\.pi\/agent\/npm\/node_modules\/pi-lens\/index\.ts \(package, upstream\)\n/);
+	assert.match(text, /- ~\/\.pi\/agent\/git\/github\.com\/o\/kit\/index\.ts \(package, upstream\)\n/);
 });
 
 test("the inventory adds discovered hook-only extensions, without repeating ones that registered something", () => {

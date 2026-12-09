@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type ModelChoice, dreamCompletions } from "./completions.ts";
 import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable, resolveDirs } from "./config.ts";
-import { discoverExtensions } from "./discover.ts";
+import { discoverExtensions, siblingCheckouts } from "./discover.ts";
 import {
 	acquireDreamLock,
 	type DreamPlan,
@@ -25,7 +25,7 @@ import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
 import { runIdeas } from "./ideas.ts";
 import { runSettings } from "./settings.ts";
-import { toolingInventory } from "./tooling.ts";
+import { localPackageRoots, toolingInventory } from "./tooling.ts";
 import { listWorkerModels, UNAVAILABLE_HINT } from "./worker-models.ts";
 import { eligibleSessions, loadState, markDreamed } from "./sessions.ts";
 
@@ -201,7 +201,9 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				}
 				if (running) return tell(ctx, "pi-dream: a dream is already running; /dream cancel stops it.", "warning");
 				const found = await findExtensions(ctx.cwd);
-				parsed.tooling = toolingInventory(pi.getCommands(), pi.getAllTools(), loadConfig(options).config.home, { extensions: found, cwd: ctx.cwd });
+				const sources = [...pi.getCommands(), ...pi.getAllTools()].map((item) => item.sourceInfo);
+				const checkouts = await siblingCheckouts(localPackageRoots(sources));
+				parsed.tooling = toolingInventory(pi.getCommands(), pi.getAllTools(), loadConfig(options).config.home, { extensions: found, cwd: ctx.cwd, checkouts });
 				await startDream(ctx, parsed);
 			},
 		});

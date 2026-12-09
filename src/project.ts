@@ -20,13 +20,26 @@ function hostIndependent(url: string): boolean {
 	return !isAbsolute(url) && !url.startsWith("file:") && !url.startsWith(".") && !url.startsWith("~");
 }
 
-async function gitKey(cwd: string): Promise<string | undefined> {
+/** The repository's normalized remote, origin first, such as `github.com/owner/repo`. */
+export async function remoteKey(cwd: string): Promise<string | undefined> {
 	const remotes = (await git(cwd, "remote"))?.split("\n").sort() ?? [];
 	const ordered = remotes.includes("origin") ? ["origin", ...remotes.filter((r) => r !== "origin")] : remotes;
 	for (const remote of ordered) {
 		const url = await git(cwd, "remote", "get-url", remote);
 		if (url && hostIndependent(url)) return normalizeRemote(url);
 	}
+	return undefined;
+}
+
+/** `github.com/owner/repo` -> `github.com/owner`; undefined when the key has no owner part. */
+export function remoteOwner(key: string): string | undefined {
+	const parts = key.split("/");
+	return parts.length >= 3 ? parts.slice(0, -1).join("/") : undefined;
+}
+
+async function gitKey(cwd: string): Promise<string | undefined> {
+	const fromRemote = await remoteKey(cwd);
+	if (fromRemote) return fromRemote;
 	const roots = (await git(cwd, "rev-list", "--max-parents=0", "HEAD"))?.split("\n").sort();
 	return roots?.[0] ? `git/${roots[0].slice(0, 12)}` : undefined;
 }

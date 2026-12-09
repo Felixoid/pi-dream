@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { projectKey } from "../src/project.ts";
+import { projectKey, remoteOwner } from "../src/project.ts";
 import { gitRepo, tempRoot } from "./helpers.ts";
 
 function commit(repo: string): string {
@@ -55,6 +55,12 @@ test("a repository with no commits and no remote has no key, unless it sits in a
 	const home = tempRoot();
 	assert.equal(await projectKey(gitRepo(join(home, "empty")), home), undefined);
 	assert.equal(await projectKey(gitRepo(join(home, ".dotfiles")), home), "home/.dotfiles");
+});
+
+test("a remote's owner is the key without the repository", () => {
+	assert.equal(remoteOwner("github.com/felixoid/pi-dream"), "github.com/felixoid");
+	assert.equal(remoteOwner("gitlab.com/group/sub/repo"), "gitlab.com/group/sub");
+	assert.equal(remoteOwner("host/repo"), undefined);
 });
 
 test("fix E: a dot folder key is lowercase, like every note's project", async () => {

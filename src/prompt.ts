@@ -150,10 +150,11 @@ an extension or a standing rule, and the user acts on it. Look for:
 - a note seen so often that it belongs in a standing rule or a skill;
 - the same manual steps repeated across sessions, which a skill or prompt template could do.
 
-Name the target as it appears in the tooling list. Set upstream to true when the list marks it as a
-package; the user then drafts an issue or PR for its maintainers. Do not propose an idea already in
-ideas/ or rejected/ unless new evidence answers why it was dropped or rejected. When a done idea's
-friction keeps showing up, propose a new idea that says what still fails.
+Name the target as it appears in the tooling list. Set upstream to true when the list marks it as
+package, upstream; the user then drafts an issue or PR for its maintainers. When it says source at a
+folder, the change goes to that checkout. Do not propose an idea already in ideas/ or rejected/
+unless new evidence answers why it was dropped or rejected. When a done idea's friction keeps
+showing up, propose a new idea that says what still fails.
 
 Before you finish, go through the Tooling friction section of every digest. Group the lines by the
 tool, skill, extension or rule they are about. An idea cites the entries its friction lines name,

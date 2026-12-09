@@ -79,17 +79,27 @@ inventory lists it as `(package, upstream)`, and so is `@felixoid/py-yank`, whos
 the sibling checkout `~/Space/Felixoid/github/Felixoid/pi-yank`. Its fence parser idea was rejected
 as "already fixed", which a look at the source would have caught.
 
-- A local-path package is yours, with its source at that path.
-- An npm package is yours when a sibling checkout's `package.json` has the same name.
-- An `ownedSources` map in the config overrides both.
-- The inventory line names the source checkout, so ideas and the builder point at it.
+Done:
+
+- A local-path package is yours; its files already sit in the checkout.
+- An npm package is yours when a git checkout next to a local package has a `package.json` with the
+  same name and a remote with the same owner (`github.com/felixoid`); the inventory says
+  `yours, source at <checkout>`, and the prompt sends the change there. A clone of someone else's
+  package in the same folder has another owner and stays upstream; a fork under the user's account
+  counts as theirs.
+
+Left:
+
+- An `ownedSources` map in the config, for a checkout that sits elsewhere. No case needs it yet.
+- Git packages are still upstream, even when the repository is yours.
 - Idea files already filed with a wrong `upstream` flag are fixed by hand.
 
 ### Who and when
 
 - A third worker, the builder, separate from the dream worker; the dream worker stays read-only.
-- It runs after an idea is approved, or on the same idle trigger as dreams; one idea per run, with a
-  time and token budget.
+- `/dream build` lists the open ideas and asks which one to build, like `/dream ideas`; with no
+  operator, the idle trigger picks the next owned idea itself. One idea per run, with a time and
+  token budget.
 - It skips an idea whose target and rule or file match another open idea, and proposes a merge
   instead. Two hosts dreaming at once can propose the same change (two Rule 3 revisions on
   2026-12-09).
@@ -127,7 +137,7 @@ The outcome log is the evidence for each step: built, accepted unedited, edited,
 
 ## First milestone
 
-1. Ownership fix in `src/tooling.ts`.
+1. Ownership fix in `src/tooling.ts` (done, see Ownership comes first).
 2. Layer 1: outcome log, `context/outcomes.md`, pick list for reasons, backfill.
 3. Builder stage A on owned targets; the first idea it builds is the builder idea itself.
 
@@ -144,6 +154,6 @@ The outcome log is the evidence for each step: built, accepted unedited, edited,
 
 ## Open questions
 
-- Where does the builder run: inside the dream run after filing, or as its own `/dream build`
-  command and idle trigger?
+- Which idea does the idle trigger pick when nobody is asked: the oldest, or the one with the most
+  `seen` lines?
 - How long after a done idea does the loop wait before it decides whether the friction stopped?

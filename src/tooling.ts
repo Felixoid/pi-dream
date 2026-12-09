@@ -3,6 +3,9 @@ export interface ToolingSource {
 	path: string;
 	scope?: string;
 	origin?: string;
+	/** The package entry from pi's settings, such as `npm:@scope/name` or a local path. */
+	source?: string;
+	baseDir?: string;
 }
 
 export interface ToolingCommand {
@@ -29,10 +32,31 @@ function tilde(path: string, home: string): string {
 	return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
-/** A package's resources are not the user's to edit; ideas for them go upstream. */
-function owner(info: ToolingSource): string {
-	if (info.origin === "package") return "package, upstream";
-	return info.scope === "project" ? "project" : "yours";
+/** pi's own rule for a package source that names a local path rather than npm, git or a URL. */
+function isLocalSource(source: string): boolean {
+	return !/^(npm|git|github|http|https|ssh|builtin):/.test(source.trim());
+}
+
+/** `npm:@scope/name@1.2` -> `@scope/name`. */
+function npmName(source: string): string | undefined {
+	const spec = /^npm:(.+)$/.exec(source.trim())?.[1];
+	return spec?.replace(/(.)@.*$/, "$1");
+}
+
+/** Folders of the packages pi loads from a local path: the user's own checkouts. */
+export function localPackageRoots(infos: readonly ToolingSource[]): string[] {
+	const roots = new Set<string>();
+	for (const i of infos) if (i.origin === "package" && i.source && isLocalSource(i.source) && i.baseDir) roots.add(i.baseDir);
+	return [...roots];
+}
+
+/** A package loaded from a local path, or installed from npm with its checkout at hand, is the user's; other packages go upstream. */
+function owner(info: ToolingSource, checkouts: ReadonlyMap<string, string>, home: string): string {
+	if (info.origin !== "package") return info.scope === "project" ? "project" : "yours";
+	if (info.source && isLocalSource(info.source)) return "yours";
+	const name = info.source && npmName(info.source);
+	const checkout = name && checkouts.get(name);
+	return checkout ? `yours, source at ${tilde(checkout, home)}` : "package, upstream";
 }
 
 /** Whether pi built the item in, so there is no file to change. */
@@ -48,10 +72,12 @@ export function toolingInventory(
 	commands: readonly ToolingCommand[],
 	tools: readonly ToolingTool[],
 	home: string,
-	found: { extensions?: readonly string[]; cwd?: string } = {},
+	found: { extensions?: readonly string[]; cwd?: string; checkouts?: ReadonlyMap<string, string> } = {},
 ): string {
+	const checkouts = found.checkouts ?? new Map<string, string>();
+	const ownerOf = (info: ToolingSource) => owner(info, checkouts, home);
 	const line = (name: string, description: string | undefined, info: ToolingSource) =>
-		`- ${name}: ${short(description) || "no description"} (${tilde(info.path, home)}; ${owner(info)})`;
+		`- ${name}: ${short(description) || "no description"} (${tilde(info.path, home)}; ${ownerOf(info)})`;
 	const skills = commands.filter((c) => c.source === "skill");
 	const templates = commands.filter((c) => c.source === "prompt");
 	const extensions = new Map<string, { info: ToolingSource; items: string[] }>();
@@ -70,13 +96,18 @@ export function toolingInventory(
 		const scope = projectDir && path.startsWith(projectDir) ? "project" : "user";
 		extensions.set(path, { info: { path, scope, origin: "top-level" }, items: ["hooks only: registers no command or tool"] });
 	}
-	const out = ["# The user's tooling", "", "Who owns each item: yours (the user edits it), project (a repository's own), or package (installed; changes go upstream).", ""];
+	const out = [
+		"# The user's tooling",
+		"",
+		"Who owns each item: yours (the user edits it; with source at, edit that checkout, not the installed copy), project (a repository's own), or package, upstream (installed; changes go to its maintainers).",
+		"",
+	];
 	out.push("## Skills", "", ...(skills.length > 0 ? skills.map((s) => line(s.name.replace(/^skill:/, ""), s.description, s.sourceInfo)) : ["- none"]), "");
 	out.push("## Prompt templates", "", ...(templates.length > 0 ? templates.map((p) => line(`/${p.name}`, p.description, p.sourceInfo)) : ["- none"]), "");
 	out.push("## Extensions", "");
 	if (extensions.size === 0) out.push("- none");
 	for (const [path, { info, items }] of [...extensions].sort(([a], [b]) => a.localeCompare(b))) {
-		out.push(`- ${tilde(path, home)} (${owner(info)})`, ...items.map((item) => `  - ${item}`));
+		out.push(`- ${tilde(path, home)} (${ownerOf(info)})`, ...items.map((item) => `  - ${item}`));
 	}
 	return `${out.join("\n")}\n`;
 }
