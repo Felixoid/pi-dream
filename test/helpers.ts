@@ -8,14 +8,21 @@ type Handler = (event: any, ctx: any) => unknown;
 export interface FakePi {
 	api: any;
 	commands: Map<string, { handler: (args: string, ctx: any) => Promise<void> | void }>;
+	tools: Map<string, any>;
 	emit(event: string, payload: any, ctx: any): Promise<unknown[]>;
 	command(name: string, args: string, ctx: any): Promise<void>;
+	/** Runs a registered tool the way pi does; a thrown error comes back as the rejection. */
+	tool(name: string, params: Record<string, unknown>, ctx?: any): Promise<{ content: Array<{ type: string; text: string }> }>;
 }
 
 export function fakePi(): FakePi {
 	const handlers = new Map<string, Handler[]>();
 	const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> | void }>();
+	const tools = new Map<string, any>();
 	const api = {
+		registerTool(definition: { name: string }) {
+			tools.set(definition.name, definition);
+		},
 		on(event: string, handler: Handler) {
 			const list = handlers.get(event) ?? [];
 			list.push(handler);
@@ -32,6 +39,12 @@ export function fakePi(): FakePi {
 	return {
 		api,
 		commands,
+		tools,
+		async tool(name, params, ctx = {}) {
+			const tool = tools.get(name);
+			if (!tool) throw new Error(`no tool ${name}`);
+			return tool.execute("call-1", params, undefined, undefined, ctx);
+		},
 		async emit(event, payload, ctx) {
 			const results = [];
 			for (const handler of handlers.get(event) ?? []) results.push(await handler({ type: event, ...payload }, ctx));
@@ -228,6 +241,8 @@ export interface WorkerPlan {
 	digest?: { skip?: string[]; exitCode?: number; sleepMs?: number };
 	/** Output file name to content; {sid} and {eid} become the first user entry's session and entry IDs. */
 	files?: Record<string, string>;
+	/** The worker's final reply, which lands in worker.log. */
+	reply?: string;
 	exitCode?: number;
 	sleepMs?: number;
 }
@@ -254,7 +269,7 @@ const marker = text.match(/^### (\\S+) (\\S+) user$/m) ?? [];
 for (const [name, content] of Object.entries(plan.files ?? {})) {
   writeFileSync(join(out, name), content.replaceAll("{sid}", marker[1]).replaceAll("{eid}", marker[2]));
 }
-console.log("fake worker done");
+console.log(plan.reply ?? "fake worker done");
 if (plan.sleepMs) await new Promise((r) => setTimeout(r, plan.sleepMs));
 process.exit(plan.exitCode ?? 0);
 `,

@@ -411,7 +411,7 @@ test("model and thinking: a flag beats config.json, which beats the session; the
 	assert.match(first && "message" in first ? first.message : "", /Model: config\/model \(config\)\nThinking: low \(config\)/);
 
 	rmSync(join(t.agentDir, "dreams", "runs"), { recursive: true, force: true });
-	writeFileSync(join(t.sessions[0]!), readFileSync(t.sessions[0]!, "utf8") + "\n");
+	writeFileSync(join(t.sessions[0]!), `${readFileSync(t.sessions[0]!, "utf8")}\n`);
 	idleSince(t.sessions[0]!, 10);
 	await t.run("--model flag/model --thinking xhigh");
 	args = argv();
@@ -575,7 +575,7 @@ test("coverage: the guard's read log is summed per transcript, overlaps counted 
 		{ path: path("b"), start: 1, lines: 30 },
 		{ path: join(dir, "notes", "x.md"), start: 1, lines: 500 },
 	];
-	writeFileSync(join(dir, "coverage.jsonl"), log.map((l) => JSON.stringify(l)).join("\n") + "\n{torn");
+	writeFileSync(join(dir, "coverage.jsonl"), `${log.map((l) => JSON.stringify(l)).join("\n")}\n{torn`);
 	assert.deepEqual(await readCoverage(plan), { full: 1, opened: 2, total: 3, lines: 130 / 300 });
 });
 
@@ -603,6 +603,37 @@ test("tooling ideas: the worker gets the tooling inventory and ideas/, and an id
 	assert.ok(parsed.ok);
 	assert.equal(parsed.candidate.idea?.name, "writing-tests");
 	assert.ok(!existsSync(join(runDir!, "ideas")), "the ideas copy is scrubbed");
+});
+
+test("outcomes: the worker gets a summary of past outcomes; filing and its reply add new ones", async () => {
+	const support = `---\naction: support\ntarget: notes/core/old.md\n${EVIDENCE}\nrationale: Seen again.\n---\n`;
+	const files = { "support.md": support, "ghost.md": newCandidate().replace("{sid}", "00000000-dead-beef-0000-000000000000") };
+	const reply = "Wrote 1 note.\n\nskipped Bash quoting: one cheap mistake.\n";
+	const t = setup({ plan: { files, reply } });
+	t.note("notes/core/old.md", "---\nkind: core\nstatus: active\n---\nOld lesson.\n");
+	t.note("outcomes/other.jsonl", `${JSON.stringify({ date: "2026-12-01", source: "review", outcome: "rejected", kind: "situational", action: "new", subject: "x", reason: "too niche" })}\n`);
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { context: Record<string, string> };
+	assert.match(invocation.context["outcomes.md"] ?? "", /## Review\n\n- situational\n {2}- 1 rejected: too niche\n/);
+	assert.match(readFileSync(join(runDir!, "prompt.md"), "utf8"), /context\/outcomes\.md: how past proposals fared/);
+	const events = readFileSync(join(t.memoryRoot, "outcomes", "mc-fel.jsonl"), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown);
+	assert.deepEqual(events, [
+		{ date: "2026-12-02", source: "filing", outcome: "dropped", kind: "core", action: "new", subject: "ghost", reason: "evidence cites unknown session 00000000-dead-beef-0000-000000000000" },
+		{ date: "2026-12-02", source: "filing", outcome: "seen-again", kind: "core", action: "support", subject: "notes/core/old.md" },
+		{ date: "2026-12-02", source: "run", outcome: "skipped", kind: "friction", subject: "Bash quoting", reason: "one cheap mistake." },
+	]);
+});
+
+test("without any outcomes the worker gets no outcomes summary", async () => {
+	const t = setup({ plan: {} });
+	await t.start();
+	await t.run();
+	const [runDir] = t.runDirs();
+	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { context: Record<string, string> };
+	assert.equal(invocation.context["outcomes.md"], undefined);
+	assert.doesNotMatch(readFileSync(join(runDir!, "prompt.md"), "utf8"), /outcomes\.md/);
 });
 
 test("idle: a session changed within minIdleMinutes waits, and the preview says so", async () => {

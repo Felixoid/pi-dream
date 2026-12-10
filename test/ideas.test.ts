@@ -69,15 +69,19 @@ function setup() {
 		return text;
 	};
 	const read = (path: string) => readFileSync(join(memoryRoot, path), "utf8");
-	const command = async (name: string, args: string, respond: Responder[]) => {
+	const loaded = () => {
 		const pi = fakePi();
 		createDreamExtension({ agentDir: join(root, "agent"), home: root, hostname: "mc-fel", env: { PI_DREAM_MEMORY: memoryRoot }, now: () => new Date("2026-12-03T12:00:00Z") }).extension(pi.api);
+		return pi;
+	};
+	const command = async (name: string, args: string, respond: Responder[]) => {
 		const session = fakeCtx({ cwd: root, respond });
-		await pi.command(name, args, session.ctx);
+		await loaded().command(name, args, session.ctx);
 		return session;
 	};
+	const tool = (params: Record<string, unknown>) => loaded().tool("dream_idea_done", params);
 	const ideaCandidate = (idea: Idea = IDEA) => write("candidates/mc-fel/2026-12-02-batch-checkpoints.md", serializeCandidate({ action: "idea", evidence: EVIDENCE, rationale: "Recurring pauses.", idea }));
-	return { root, memoryRoot, write, read, command, ideaCandidate };
+	return { root, memoryRoot, write, read, command, tool, ideaCandidate };
 }
 
 const messages = (s: { notifications: Array<{ message: string }> }) => s.notifications.map((n) => n.message).join("\n");
@@ -112,7 +116,7 @@ test("an idea can be edited before approval, and rejecting one keeps its body in
 	]);
 	assert.match(t.read("ideas/batch-checkpoints.md"), /Batch them per feature\./);
 	t.ideaCandidate({ ...IDEA, name: "other" });
-	await t.command("dream-review", "", [choose("Reject"), (d) => (assert.equal(d.method, "input"), "too niche")]);
+	await t.command("dream-review", "", [choose("Reject"), choose("too niche")]);
 	const rejected = t.read("rejected/2026-12-03-batch-checkpoints.md");
 	assert.match(rejected, /action: idea\ntarget: skill\nname: other/);
 	assert.match(rejected, /reason: too niche/);
@@ -146,16 +150,76 @@ test("/dream ideas puts a work prompt in the editor, and marks ideas done or dro
 	assert.equal(done.file.updated, "2026-12-03");
 	assert.equal(dropped.file.status, "dropped");
 	assert.equal(dropped.file.reason, "solved upstream");
+	assert.deepEqual(t.read("outcomes/mc-fel.jsonl").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown), [
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "local" },
+		{ date: "2026-12-03", source: "ideas", outcome: "dropped", kind: "idea", action: "idea", subject: "upstream", reason: "solved upstream" },
+	]);
 	const none = await t.command("dream", "ideas", []);
 	assert.match(messages(none), /no open ideas/);
 });
 
-test("a local idea's work prompt asks for a plan first", async () => {
+test("a local idea's work prompt asks for a plan first, then for dream_idea_done with the file", async () => {
 	const t = setup();
 	t.write("ideas/local.md", serializeIdeaFile({ status: "open", idea: { ...IDEA, upstream: false }, seen: [] }));
 	const s = await t.command("dream", "ideas", [choose("revise skill"), choose("Work on it")]);
 	assert.match(s.editorText[0]!, /Plan the change first and wait for my approval before editing files\./);
+	assert.ok(s.editorText[0]!.endsWith(`When the change is made, call dream_idea_done with ${join(t.memoryRoot, "ideas", "local.md")} and one line on what changed and where.`));
 	assert.ok(existsSync(join(t.memoryRoot, "ideas", "local.md")));
+});
+
+test("the work prompt names other open ideas for the same target and name, and only those", async () => {
+	const t = setup();
+	const rule3 = { ...IDEA, target: "agents-rule" as const, name: "Rule 3", upstream: false };
+	t.write("ideas/rule3-a.md", serializeIdeaFile({ status: "open", idea: rule3, seen: [] }));
+	t.write("ideas/rule3-b.md", serializeIdeaFile({ status: "open", idea: rule3, seen: [] }));
+	t.write("ideas/rule3-old.md", serializeIdeaFile({ status: "done", idea: rule3, seen: [] }));
+	t.write("ideas/rule1.md", serializeIdeaFile({ status: "open", idea: { ...rule3, name: "Rule 1" }, seen: [] }));
+	const s = await t.command("dream", "ideas", [choose("revise agents-rule Rule 3 (ideas/rule3-a.md)"), choose("Work on it")]);
+	const line = `Other open ideas for the same agents-rule, to read before planning and close too if this change settles them: ${join(t.memoryRoot, "ideas", "rule3-b.md")}.`;
+	assert.ok(s.editorText[0]!.includes(`\n${line}\nPlan the change first`), s.editorText[0]);
+	const alone = await t.command("dream", "ideas", [choose("revise agents-rule Rule 1"), choose("Work on it")]);
+	assert.doesNotMatch(alone.editorText[0]!, /Other open ideas/);
+});
+
+test("an upstream idea's work prompt asks for dream_idea_done only after the user posts the draft", async () => {
+	const t = setup();
+	t.write("ideas/upstream.md", serializeIdeaFile({ status: "open", idea: IDEA, seen: [] }));
+	const s = await t.command("dream", "ideas", [choose("revise skill"), choose("Work on it")]);
+	assert.ok(s.editorText[0]!.endsWith(`Once I have posted it, call dream_idea_done with ${join(t.memoryRoot, "ideas", "upstream.md")} and one line on where it went.`));
+});
+
+test("dream_idea_done marks an open idea done with the summary and logs it, by path, ideas/ path or slug", async () => {
+	const t = setup();
+	for (const name of ["a", "b", "c"]) t.write(`ideas/rule-${name}.md`, serializeIdeaFile({ status: "open", idea: { ...IDEA, target: "agents-rule", name: `Rule ${name}`, upstream: false }, seen: [] }));
+	const result = await t.tool({ idea: join(t.memoryRoot, "ideas", "rule-a.md"), summary: "Rule a reworded in AGENTS.md" });
+	assert.deepEqual(result.content, [{ type: "text", text: "pi-dream: ideas/rule-a.md marked done." }]);
+	await t.tool({ idea: "ideas/rule-b.md", summary: "covered by the Rule a change\nmore detail" });
+	await t.tool({ idea: "rule-c", summary: "Rule c reworded" });
+	const a = parseIdeaFile(t.read("ideas/rule-a.md"));
+	assert.ok(a.ok);
+	assert.deepEqual({ status: a.file.status, updated: a.file.updated, reason: a.file.reason }, { status: "done", updated: "2026-12-03", reason: "Rule a reworded in AGENTS.md" });
+	assert.deepEqual(t.read("outcomes/mc-fel.jsonl").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown), [
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-a", reason: "Rule a reworded in AGENTS.md" },
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-b", reason: "covered by the Rule a change" },
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-c", reason: "Rule c reworded" },
+	]);
+});
+
+test("dream_idea_done refuses a closed, missing, outside or invalid idea and an empty summary, writing nothing", async () => {
+	const t = setup();
+	const done = t.write("ideas/old.md", serializeIdeaFile({ status: "done", idea: IDEA, seen: [] }));
+	const open = t.write("ideas/open.md", serializeIdeaFile({ status: "open", idea: IDEA, seen: [] }));
+	t.write("ideas/broken.md", "---\nstatus: open\n---\n");
+	t.write("notes/core/x.md", "---\nkind: core\n---\nX.\n");
+	await assert.rejects(t.tool({ idea: "ideas/old.md", summary: "again" }), /ideas\/old\.md is already done/);
+	await assert.rejects(t.tool({ idea: "ideas/gone.md", summary: "x" }), /ideas\/gone\.md does not exist/);
+	await assert.rejects(t.tool({ idea: "../notes/core/x.md", summary: "x" }), /is not an idea file/);
+	await assert.rejects(t.tool({ idea: join(t.memoryRoot, "notes", "core", "x.md"), summary: "x" }), /is not an idea file/);
+	await assert.rejects(t.tool({ idea: "broken", summary: "x" }), /ideas\/broken\.md is not a valid idea/);
+	await assert.rejects(t.tool({ idea: "open", summary: "  \n" }), /say in one line what changed/);
+	assert.equal(t.read("ideas/old.md"), done);
+	assert.equal(t.read("ideas/open.md"), open);
+	assert.ok(!existsSync(join(t.memoryRoot, "outcomes")));
 });
 
 test("a package loaded from a local path, or from npm with its checkout at hand, is the user's", () => {

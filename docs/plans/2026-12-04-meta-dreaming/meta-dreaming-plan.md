@@ -23,7 +23,7 @@ operator. The goal is a loop that runs without one: dream, propose, build, check
 
 ## Layers, cheapest first
 
-### 1. Outcome log (do first)
+### 1. Outcome log (done, except the backfill run and run coverage)
 
 - A new `src/outcomes.ts` appends one JSON line per event to `memory/outcomes/<host>.jsonl`: date,
   source (review, filing, ideas, builder), action, note kind or idea target, outcome, reason, and an
@@ -48,7 +48,9 @@ operator. The goal is a loop that runs without one: dream, propose, build, check
   copied into the run.
 - Show reasons and patterns, not an acceptance score, so the worker calibrates instead of chasing
   approval.
-- Backfill once from `rejected/` and the done or dropped ideas, so the first summary is not empty.
+- Backfill once from `rejected/`, `ideas/` and `notes/` (approvals too, or the summary reads as
+  "everything gets rejected"), into `outcomes/backfill.jsonl`. A throwaway script, not a feature.
+- Not done: per-run coverage in the summary. `run.json` keeps it per run already.
 
 ### 2. Self-ideas
 
@@ -87,11 +89,12 @@ Done:
   `yours, source at <checkout>`, and the prompt sends the change there. A clone of someone else's
   package in the same folder has another owner and stays upstream; a fork under the user's account
   counts as theirs.
+- Git packages stay upstream on purpose: `ClickHouse/skills` is shared, not the user's. Revisit when
+  a git package the user owns shows up.
 
 Left:
 
 - An `ownedSources` map in the config, for a checkout that sits elsewhere. No case needs it yet.
-- Git packages are still upstream, even when the repository is yours.
 - Idea files already filed with a wrong `upstream` flag are fixed by hand.
 
 ### Who and when
@@ -104,6 +107,9 @@ Left:
   instead. Two hosts dreaming at once can propose the same change (two Rule 3 revisions on
   2026-12-09).
 - The idea file records the build: `status: built`, the branch or draft path, the test result.
+- Done: any session can close an idea with the `dream_idea_done` tool (idea file plus one line on
+  what changed), which writes the same file change and outcome event as `/dream ideas`. Dropping
+  an idea stays with the user.
 
 ### Routing by owner
 
@@ -138,7 +144,8 @@ The outcome log is the evidence for each step: built, accepted unedited, edited,
 ## First milestone
 
 1. Ownership fix in `src/tooling.ts` (done, see Ownership comes first).
-2. Layer 1: outcome log, `context/outcomes.md`, pick list for reasons, backfill.
+2. Layer 1: outcome log, `context/outcomes.md`, pick list for reasons, backfill (done; the
+   backfill waits for the user to run it).
 3. Builder stage A on owned targets; the first idea it builds is the builder idea itself.
 
 ## Risks

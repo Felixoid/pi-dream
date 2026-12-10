@@ -33,21 +33,34 @@ pi install npm:@felixoid/pi-dream
 - `/dream ideas`: act on approved tooling ideas: put a work prompt in the editor, mark an idea done,
   or drop it with a reason.
 - `/dream-review`: walk every pending candidate from every host, oldest first: approve, edit,
-  reject (with a one-line reason) or skip.
+  reject (pick a reason: too niche, belongs to a project, outdated, duplicate, wrong, or type your
+  own) or skip.
 
 ## Tooling ideas
 
 Besides notes, a dream can propose an idea: a change to a skill, a prompt template, an extension or
 a rule in your `AGENTS.md` that would remove friction seen in the sessions. The worker gets a list
 of your skills, templates and extensions (from pi's registered commands and tools), with who owns
-each: yours, a project's, or a package's.
+each: yours, a project's, or a package's. A package loaded from a local path is yours. So is an npm
+package whose git checkout sits next to one of those, with a remote under the same owner; its ideas
+point at that checkout instead of going upstream.
 
 An approved idea goes to `ideas/` and is never loaded into sessions; it is for you, not the
 assistant. `/dream ideas` lists the open ones. "Work on it" puts a prompt in the editor that asks
 the session to plan the change and wait for your approval; for a package's resource, it asks for a
-drafted issue or PR instead, and posts nothing. pi-dream itself never edits your tooling. Later
+drafted issue or PR instead, and posts nothing. pi-dream itself never edits your tooling. When the
+change is made, the session closes the idea with the `dream_idea_done` tool (the idea file and one
+line on what changed); for a drafted issue or PR, it does so once you have posted it. Later
 dreams see `ideas/`, so they do not propose an idea twice, and can tell when a done idea's friction
 keeps showing up.
+
+## Outcomes
+
+Review, filing and `/dream ideas` append one line per decision to `outcomes/<host>.jsonl`: approved
+(and what you changed first), rejected with the reason, skipped, dropped at filing, done or dropped
+ideas, and the friction groups the worker chose not to turn into ideas. Each dream gets a short
+summary of the last 200 events, so it can learn what you reject and why. The summary shows reasons,
+not an acceptance rate.
 
 ## What pi loads
 
@@ -78,6 +91,7 @@ A project note's `project:` holds one key or a list, for repositories that share
   candidates/<host>/<date>-<slug>.md
   rejected/<date>-<slug>.md
   ideas/<slug>.md
+  outcomes/<host>.jsonl
 ```
 
 ## Sharing between hosts
@@ -94,7 +108,8 @@ or make `<dream dir>/memory` a symlink to it.
 sessions while a dream runs, and `state.json` lists your session files. pi-dream refuses a run
 folder inside the memory root, but it cannot tell whether some other folder syncs.
 
-Each host writes only its own `candidates/<host>/`; review writes `notes/` and `rejected/`. The one
+Each host writes only its own `candidates/<host>/` and `outcomes/<host>.jsonl`; review writes
+`notes/` and `rejected/`. The one
 exception is `support`: it only adds `seen` lines, so a dream applies it to the note directly, without
 review, when the note is still exactly what the worker read; otherwise it becomes a candidate. A note
 keeps its 10 newest `seen` lines.

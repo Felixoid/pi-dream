@@ -20,6 +20,7 @@ import {
 	serializeNote,
 	validNotePath,
 } from "./format.ts";
+import { appendOutcome, candidateKind, readOutcomes, renderOutcomes } from "./outcomes.ts";
 import { type ContextFile, digestPrompt, digestTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
 import { createRunFolder, findSecret, prepareTranscript, type Transcript } from "./transcripts.ts";
@@ -38,6 +39,8 @@ const MEMORY_COPIES = ["notes", "candidates", "rejected", "ideas"];
 const CONTEXT_FILES = ["AGENTS.md", "CLAUDE.md"];
 /** A transcript counts as read in full when the worker saw at least this share of its lines. */
 const FULL_READ = 0.95;
+/** How many recent outcome events the worker's summary covers. */
+const OUTCOME_WINDOW = 200;
 
 export interface DreamEntry {
 	session: SessionFile;
@@ -122,6 +125,11 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 		if (extra.tooling) {
 			await writeFile(join(run.dir, "context", "tooling.md"), extra.tooling);
 			context.push({ file: "context/tooling.md", about: "the user's skills, prompt templates and extensions, and who owns each" });
+		}
+		const outcomes = renderOutcomes(await readOutcomes(config.memoryRoot), OUTCOME_WINDOW);
+		if (outcomes) {
+			await writeFile(join(run.dir, "context", "outcomes.md"), outcomes);
+			context.push({ file: "context/outcomes.md", about: "how past proposals fared: what the user rejected and why, what they edited, what filing dropped" });
 		}
 		const outDir = join(run.dir, "out");
 		const digestDir = join(run.dir, "digests");
@@ -633,28 +641,37 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 	};
 	const dir = join(config.memoryRoot, "candidates", config.host);
 	const result: FilingResult = { filed: [], dropped: [], seenAgain: [] };
+	const record = (event: { outcome: "dropped" | "seen-again"; kind: string; action?: string; subject: string; reason?: string }) =>
+		appendOutcome(config.memoryRoot, config.host, { date: ctx.today, source: "filing", ...event });
+	const drop = async (name: string, reason: string, raw?: string) => {
+		result.dropped.push({ file: name, reason });
+		const parsed = raw === undefined ? undefined : parseCandidate(raw);
+		const known = parsed?.ok ? { kind: candidateKind(parsed.candidate), action: parsed.candidate.action } : { kind: "unknown" };
+		await record({ outcome: "dropped", ...known, subject: slugify(stripDatePrefix(name)), reason });
+	};
 	for (const name of names) {
 		if (result.filed.length >= config.maxCandidatesPerDream) {
-			result.dropped.push({ file: name, reason: `over the limit of ${config.maxCandidatesPerDream} candidates per dream` });
+			await drop(name, `over the limit of ${config.maxCandidatesPerDream} candidates per dream`);
 			continue;
 		}
 		const slug = slugify(stripDatePrefix(name));
 		const raw = await readFile(join(plan.outDir, name), "utf8").catch((error: Error) => error);
 		const outcome = raw instanceof Error ? `could not be read: ${raw.message}` : await validate(raw, slug, ctx);
 		if (typeof outcome === "string") {
-			result.dropped.push({ file: name, reason: outcome });
+			await drop(name, outcome, raw instanceof Error ? undefined : raw);
 			continue;
 		}
 		outcome.created = now.toISOString();
 		const text = serializeCandidate(outcome);
 		const check = parseCandidate(text);
 		if (!check.ok) {
-			result.dropped.push({ file: name, reason: `invalid after filling in known fields: ${check.error}` });
+			await drop(name, `invalid after filling in known fields: ${check.error}`, text);
 			continue;
 		}
 		try {
 			if (outcome.action === "support" && (await applySupport(config.memoryRoot, outcome, ctx.today))) {
 				result.seenAgain.push(outcome.target!);
+				await record({ outcome: "seen-again", kind: candidateKind(outcome), action: "support", subject: outcome.target! });
 				continue;
 			}
 			const filed = await writeUnique(dir, `${ctx.today}-${slug}`, text);

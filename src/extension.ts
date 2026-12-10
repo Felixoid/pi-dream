@@ -1,6 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Type } from "typebox";
 import { type ModelChoice, dreamCompletions } from "./completions.ts";
 import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable, resolveDirs } from "./config.ts";
 import { discoverExtensions, siblingCheckouts } from "./discover.ts";
@@ -23,7 +25,8 @@ import {
 import { readMemory, renderMemory } from "./loader.ts";
 import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
-import { runIdeas } from "./ideas.ts";
+import { finishIdea, runIdeas } from "./ideas.ts";
+import { recordSkippedFriction } from "./outcomes.ts";
 import { runSettings } from "./settings.ts";
 import { localPackageRoots, toolingInventory } from "./tooling.ts";
 import { listWorkerModels, UNAVAILABLE_HINT } from "./worker-models.ts";
@@ -188,7 +191,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				if (parsed.subcommand === "ideas") {
 					if (!ctx.hasUI) return;
 					const cfg = await commandConfig(ctx);
-					if (cfg) await runIdeas(ctx, cfg.memoryRoot, localDate(now()));
+					if (cfg) await runIdeas(ctx, cfg.memoryRoot, localDate(now()), cfg.host);
 					return;
 				}
 				if (parsed.subcommand === "cancel") {
@@ -212,6 +215,22 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			description: "Review pending dream candidates from every host, oldest first",
 			handler: async (_args, ctx) => review(ctx),
 		});
+
+		pi.registerTool({
+			name: "dream_idea_done",
+			label: "Dream idea done",
+			description: "Mark an open pi-dream tooling idea done once its change is made, with one line on what changed; this also records the outcome for later dreams.",
+			promptGuidelines: ["Use dream_idea_done when you have made the change a pi-dream tooling idea asks for, not before; name every open idea the same change settles."],
+			parameters: Type.Object({
+				idea: Type.String({ description: "The idea file: its full path, ideas/<slug>.md, or <slug>" }),
+				summary: Type.String({ description: "One line: what changed and where" }),
+			}),
+			async execute(_toolCallId, params) {
+				const { config } = loadConfig(options);
+				const text = await finishIdea({ memoryRoot: config.memoryRoot, host: config.host, today: localDate(now()) }, params.idea, params.summary);
+				return { content: [{ type: "text", text }], details: {} };
+			},
+		});
 	};
 
 	/** Loads the config for a command and shows its warnings; undefined when the memory root cannot be used. */
@@ -231,7 +250,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		if (!ctx.hasUI) return;
 		const cfg = await commandConfig(ctx);
 		if (!cfg) return;
-		await runReview({ ctx, memoryRoot: cfg.memoryRoot, today: localDate(now()) });
+		await runReview({ ctx, memoryRoot: cfg.memoryRoot, today: localDate(now()), host: cfg.host });
 	}
 
 	async function startDream(ctx: ExtensionContext, args: DreamArgs): Promise<void> {
@@ -318,6 +337,8 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					return tell(ctx, `pi-dream: the dream worker ${why}; nothing filed. Log: ${result.log}`, "error");
 				}
 				const filing = await fileCandidates(plan, cfg, now());
+				const reply = await readFile(join(plan.dir, "worker.log"), "utf8").catch(() => "");
+				await recordSkippedFriction(cfg.memoryRoot, cfg.host, localDate(now()), reply);
 				const digested = new Set(result.digested);
 				const sessions = plan.entries.filter((e) => digested.has(e.transcript.sessionId)).map((e) => e.session);
 				const { state: latest } = await loadState(stateFile);

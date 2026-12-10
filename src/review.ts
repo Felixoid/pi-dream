@@ -22,6 +22,7 @@ import {
 	mergeSeen,
 	validNotePath,
 } from "./format.ts";
+import { appendOutcome, candidateKind, ideaEdits, noteEdits, type OutcomeResult, REJECT_REASONS } from "./outcomes.ts";
 
 export interface Pending {
 	/** Relative to the memory root. */
@@ -217,7 +218,11 @@ export interface ReviewContext {
 	ctx: ExtensionContext;
 	memoryRoot: string;
 	today: string;
+	/** This host; its outcome log records the review. */
+	host: string;
 }
+
+const OTHER_REASON = "other (type it)";
 
 interface Edited {
 	text: string;
@@ -269,6 +274,25 @@ class Review {
 		}
 	}
 
+	private async record(p: Pending, outcome: OutcomeResult, extra: { reason?: string; edits?: string[] } = {}): Promise<void> {
+		const c = p.candidate;
+		await appendOutcome(this.r.memoryRoot, this.r.host, {
+			date: this.r.today,
+			source: "review",
+			outcome,
+			kind: candidateKind(c),
+			action: c.action,
+			subject: slugOf(p.rel),
+			...(extra.reason ? { reason: extra.reason } : {}),
+			...(extra.edits?.length ? { edits: extra.edits } : {}),
+		});
+	}
+
+	private async skip(p: Pending): Promise<"skipped"> {
+		await this.record(p, "skipped");
+		return "skipped";
+	}
+
 	private async confirmStale(state: Assessment): Promise<boolean> {
 		if (state.stale.length === 0) return true;
 		return this.r.ctx.ui.confirm("Approve a stale candidate?", `${state.stale.join(", ")} changed since the dream read it. Approve anyway?`);
@@ -284,15 +308,17 @@ class Review {
 			const options = blocked ? ["Reject", "Edit as a new note", "Skip"] : ["Approve", "Edit", "Reject", "Skip"];
 			const choice = await this.r.ctx.ui.select(describe(p, index, total, state, result), options);
 			if (choice === undefined) return "stop";
-			if (choice === "Skip") return "skipped";
+			if (choice === "Skip") return this.skip(p);
 			if (choice === "Reject") {
 				const rejected = await this.reject(p);
 				if (rejected === "back") continue;
 				return rejected;
 			}
 			let edited: Edited | undefined;
+			let edits: string[] = [];
 			if (choice !== "Approve") {
-				const prefill = serializeNote(result ?? fallbackNote(c, this.r.today));
+				const before = result ?? fallbackNote(c, this.r.today);
+				const prefill = serializeNote(before);
 				const text = await this.r.ctx.ui.editor(blocked ? "Edit, then save to write it as a new note" : "Edit, then save to approve", prefill);
 				if (text === undefined) continue;
 				const parsed = parseNote(text);
@@ -301,11 +327,16 @@ class Review {
 					continue;
 				}
 				edited = { text, note: parsed.note, asNew: blocked };
+				edits = noteEdits(before, parsed.note);
 			}
 			if (!edited?.asNew && !(await this.confirmStale(state))) continue;
 			const applied = await this.apply(p, edited, state);
 			if (applied === "again") continue;
-			return applied === "done" ? "approved" : applied === "elsewhere" ? "elsewhere" : "skipped";
+			if (applied === "done") {
+				await this.record(p, "approved", { edits });
+				return "approved";
+			}
+			return applied === "elsewhere" ? "elsewhere" : "skipped";
 		}
 	}
 
@@ -315,7 +346,7 @@ class Review {
 		for (;;) {
 			const choice = await this.r.ctx.ui.select(describeIdea(p, idea, index, total), ["Approve", "Edit", "Reject", "Skip"]);
 			if (choice === undefined) return "stop";
-			if (choice === "Skip") return "skipped";
+			if (choice === "Skip") return this.skip(p);
 			if (choice === "Reject") {
 				const rejected = await this.reject(p);
 				if (rejected === "back") continue;
@@ -336,17 +367,26 @@ class Review {
 			const name = await writeUnique(this.path("ideas"), slugOf(p.rel), serializeIdeaFile(file));
 			this.notify(`pi-dream: wrote ideas/${name}; act on it with /dream ideas.`);
 			await this.removeCandidate(p);
+			await this.record(p, "approved", { edits: ideaEdits(proposed, idea) });
 			return "approved";
 		}
 	}
 
+	/** A short pick list keeps the reasons comparable in the outcome log; "other" still takes free text. */
+	private async rejectReason(): Promise<string | undefined> {
+		const picked = await this.r.ctx.ui.select("Why reject this candidate?", [...REJECT_REASONS, OTHER_REASON]);
+		if (picked !== OTHER_REASON) return picked;
+		return (await this.r.ctx.ui.input("Why reject this candidate? (one line)"))?.trim() || undefined;
+	}
+
 	private async reject(p: Pending): Promise<"rejected" | "elsewhere" | "back"> {
-		const reason = (await this.r.ctx.ui.input("Why reject this candidate? (one line)"))?.trim();
+		const reason = await this.rejectReason();
 		if (!reason) return "back";
 		if (!(await this.stillPending(p))) return "elsewhere";
 		const text = serializeRejected(p.candidate, { from: p.host, rejected: this.r.today, reason });
 		await writeUnique(this.path("rejected"), `${this.r.today}-${slugOf(p.rel)}`, text);
 		await this.removeCandidate(p);
+		await this.record(p, "rejected", { reason });
 		return "rejected";
 	}
 

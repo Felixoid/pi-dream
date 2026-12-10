@@ -194,11 +194,18 @@ test("edit opens the resulting note in the editor and approves the edited versio
 	assert.ok(!t.exists("candidates/mc-fel/2026-12-02-e.md"));
 });
 
-test("reject asks for a reason and writes the summary and reason to rejected/", async () => {
+test("reject offers short reasons, takes a typed one under other, and writes it to rejected/", async () => {
 	const t = setup();
 	t.candidate("host-b", "2026-12-02-english.md", { action: "new", target: "notes/core/english.md", rationale: "One moment suggested it.", note: note("Use English for this user.") });
-	const s = await t.review([choose("Reject"), (d) => (assert.equal(d.method, "input"), "English is the work language, not a preference")]);
-	assert.equal(s.dialogs[1]?.method, "input");
+	const s = await t.review([
+		choose("Reject"),
+		(d) => {
+			assert.deepEqual(d.method === "select" ? d.options : [], ["too niche", "belongs to a project", "outdated", "duplicate", "wrong", "other (type it)"]);
+			return choose("other")(d);
+		},
+		(d) => (assert.equal(d.method, "input"), "English is the work language, not a preference"),
+	]);
+	assert.equal(s.dialogs[2]?.method, "input");
 	const [file] = readdirSync(join(t.memoryRoot, "rejected"));
 	assert.equal(file, "2026-12-03-english.md");
 	const text = t.read(`rejected/${file}`);
@@ -207,6 +214,30 @@ test("reject asks for a reason and writes the summary and reason to rejected/", 
 	assert.match(text, /One moment suggested it\./);
 	assert.match(text, /host-b/);
 	assert.ok(!t.exists("candidates/host-b/2026-12-02-english.md"));
+});
+
+test("every review decision lands in this host's outcome log, with the reason or the edits", async () => {
+	const t = setup();
+	const situational = note("Compare the failing run with the last green one.", { kind: "situational", when: "debugging CI" });
+	t.candidate("host-b", "2026-12-01-plain.md", { action: "new", target: "notes/core/plain.md", created: "2026-12-01T00:00:00.000Z", rationale: "r", note: note("Keep it plain.") });
+	t.candidate("host-b", "2026-12-02-ci.md", { action: "new", target: "notes/situational/ci.md", created: "2026-12-02T00:00:00.000Z", rationale: "r", note: situational });
+	t.candidate("host-b", "2026-12-03-niche.md", { action: "new", target: "notes/core/niche.md", created: "2026-12-03T00:00:00.000Z", rationale: "r", note: note("Niche.") });
+	t.candidate("host-b", "2026-12-04-later.md", { action: "new", target: "notes/core/later.md", created: "2026-12-04T00:00:00.000Z", rationale: "r", note: note("Later.") });
+	await t.review([
+		choose("Approve"),
+		choose("Edit"),
+		(d) => (d as { prefill: string }).prefill.replace("when: debugging CI", "when: a CI job fails"),
+		choose("Reject"),
+		choose("too niche"),
+		choose("Skip"),
+	]);
+	const lines = t.read("outcomes/mc-fel.jsonl").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown);
+	assert.deepEqual(lines, [
+		{ date: "2026-12-03", source: "review", outcome: "approved", kind: "core", action: "new", subject: "plain" },
+		{ date: "2026-12-03", source: "review", outcome: "approved", kind: "situational", action: "new", subject: "ci", edits: ["when rewritten"] },
+		{ date: "2026-12-03", source: "review", outcome: "rejected", kind: "core", action: "new", subject: "niche", reason: "too niche" },
+		{ date: "2026-12-03", source: "review", outcome: "skipped", kind: "core", action: "new", subject: "later" },
+	]);
 });
 
 test("skip leaves the candidate file untouched", async () => {

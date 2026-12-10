@@ -36,7 +36,7 @@ export interface IdeaFile {
 	seen: string[];
 	created?: string;
 	updated?: string;
-	/** Why it was dropped. */
+	/** Why it was dropped, or what changed when it was done. */
 	reason?: string;
 }
 
