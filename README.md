@@ -24,11 +24,11 @@ pi install npm:@felixoid/pi-dream
   without a digest stays new for the next dream. A session changed in the last `minIdleMinutes`
   is probably still in use, so it waits until it is idle instead of being dreamed again each time
   it grows.
-  The model is the flag, else `model` in the config, else the session's model; the thinking level
-  is the flag, else `thinking` in the config, else pi's default. Arguments, including your models,
+  The model is the flag, else `model` in the settings, else the session's model; the thinking level
+  is the flag, else `thinking` in the settings, else pi's default. Arguments, including your models,
   are suggested as you type; an argument `/dream` does not know is refused, and nothing starts.
 - `/dream cancel`: stop a running dream. Nothing is filed and the sessions stay new.
-- `/dream config`: change the settings below in a menu; each value picker starts with "Reset to
+- `/dream config` (or `/dream settings`): change the settings below in a menu; each value picker starts with "Reset to
   default", and nothing is written until you choose Save. The menu and the model and extension
   lists filter as you type and page with PgUp and PgDn.
 - `/dream-review`: walk every pending candidate from every host, oldest first: approve, edit,
@@ -81,7 +81,7 @@ A project note's `project:` holds one key or a list, for repositories that share
 
 | What | Env | Default |
 | -- | -- | -- |
-| Dream dir: config, state, runs | `PI_DREAM_DIR` | `<pi agent dir>/dreams` (`~/.pi/agent/dreams`) |
+| Dream dir: settings, state, runs | `PI_DREAM_DIR` | `<pi agent dir>/dreams` (`~/.pi/agent/dreams`) |
 | Memory: notes, candidates, rejected | `PI_DREAM_MEMORY` | `<dream dir>/memory` |
 | Sessions to dream over | `PI_CODING_AGENT_SESSION_DIR` | `<pi agent dir>/sessions` |
 
@@ -116,9 +116,10 @@ exception is `support`: it only adds `seen` lines, so a dream applies it to the 
 review, when the note is still exactly what the worker read; otherwise it becomes a candidate. A note
 keeps its 10 newest `seen` lines.
 
-## Config
+## Settings
 
-`<dream dir>/config.json`, all keys optional:
+`<dream dir>/settings.json`, all keys optional. Up to v0.1.1 it was `config.json`; pi-dream renames
+an old one at session start and says so, and ignores it when `settings.json` exists too.
 
 | Key | Default | Meaning |
 | -- | -- | -- |

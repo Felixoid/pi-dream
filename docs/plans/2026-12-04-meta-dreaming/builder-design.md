@@ -9,12 +9,11 @@ Status: design, not started. Written 2026-12-10. Part of
 repository, runs a `pi` worker in it to make the change, runs the checks, and records the result in
 the idea file. The user reviews and closes the idea. pi-dream never pushes or posts.
 
-## Prerequisite: settings.json
+## Prerequisite: settings.json (done)
 
-The settings move from `<dream dir>/config.json` to `<dream dir>/settings.json`, the name pi uses
-and the code already uses (`src/settings.ts`, the "pi-dream settings" menu). When only
-`config.json` exists, pi-dream renames it and says so once. `/dream settings` is an alias of
-`/dream config`. Its own commit, before the builder.
+The settings moved from `<dream dir>/config.json` to `<dream dir>/settings.json`, the name pi uses
+and the code already used (`src/settings.ts`, the "pi-dream settings" menu). Session start renames
+an old `config.json` and says so; `/dream settings` is an alias of `/dream config`.
 
 ## Flow
 
@@ -117,7 +116,7 @@ and the code already uses (`src/settings.ts`, the "pi-dream settings" menu). Whe
   `git push`, `gh` refused and `git diff` allowed.
 - End to end with the fake `pi` from the dream tests: the check passes, fails once, fails twice;
   leave and commit; the idea file and outcome events after each.
-- Settings: the `builder` submenu saves a nested section; `config.json` is renamed once.
+- Settings: the `builder` submenu saves a nested section.
 
 ## Not in this slice
 

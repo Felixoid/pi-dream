@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir, hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -79,7 +79,7 @@ export interface Dirs {
 	dreamDir: string;
 	memoryRoot: string;
 	defaultMemory: string;
-	configFile: string;
+	settingsFile: string;
 	/** Where each folder comes from: an env variable name, or "default". */
 	dreamDirSource: string;
 	memoryRootSource: string;
@@ -100,10 +100,23 @@ export function resolveDirs(environment: Environment = {}): Dirs {
 		dreamDir,
 		memoryRoot: envMemory ?? defaultMemory,
 		defaultMemory,
-		configFile: join(dreamDir, "config.json"),
+		settingsFile: join(dreamDir, "settings.json"),
 		dreamDirSource: envDream ? "PI_DREAM_DIR" : "default",
 		memoryRootSource: envMemory ? "PI_DREAM_MEMORY" : "default",
 	};
+}
+
+/** Up to v0.1.1 the settings were in config.json; moves it once and says what happened, or undefined. */
+export function migrateSettingsFile(dirs: Dirs): string | undefined {
+	const legacy = join(dirs.dreamDir, "config.json");
+	if (!existsSync(legacy)) return undefined;
+	if (existsSync(dirs.settingsFile)) return `${legacy} is ignored; the settings are in ${dirs.settingsFile}`;
+	try {
+		renameSync(legacy, dirs.settingsFile);
+		return `moved ${legacy} to ${dirs.settingsFile}`;
+	} catch (error) {
+		return `could not move ${legacy} to ${dirs.settingsFile}: ${(error as Error).message}; using defaults`;
+	}
 }
 
 export function readConfigFile(file: string, warnings: string[]): Record<string, unknown> {
@@ -122,7 +135,7 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 	const dirs = resolveDirs(environment);
 	const env = environment.env ?? process.env;
 	const warnings: string[] = [];
-	const file = dirs.configFile;
+	const file = dirs.settingsFile;
 	const raw = readConfigFile(file, warnings);
 	const configuredSessions = typeof raw.sessionsDir === "string" ? expandHome(raw.sessionsDir, dirs.home) : undefined;
 	const config: DreamConfig = {

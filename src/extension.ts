@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Type } from "typebox";
 import { type ModelChoice, dreamCompletions } from "./completions.ts";
-import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable, resolveDirs } from "./config.ts";
+import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable, migrateSettingsFile, resolveDirs } from "./config.ts";
 import { discoverExtensions, siblingCheckouts } from "./discover.ts";
 import {
 	acquireDreamLock,
@@ -74,7 +74,10 @@ interface DreamArgs {
 
 function parseDreamArgs(args: string): DreamArgs {
 	const words = args.trim().split(/\s+/).filter(Boolean);
-	if (words[0] === "cancel" || words[0] === "config") return words.length === 1 ? { subcommand: words[0] } : { unknown: words[1] };
+	if (words[0] === "cancel" || words[0] === "config" || words[0] === "settings") {
+		if (words.length > 1) return { unknown: words[1] };
+		return { subcommand: words[0] === "cancel" ? "cancel" : "config" };
+	}
 	const parsed: DreamArgs = {};
 	for (let i = 0; i < words.length; i++) {
 		const word = words[i];
@@ -149,7 +152,9 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 
 	const extension = (pi: ExtensionAPI): void => {
 		pi.on("session_start", async (_event, ctx) => {
+			const moved = migrateSettingsFile(resolveDirs(options));
 			const { config, warnings } = loadConfig(options);
+			if (moved) warnings.unshift(moved);
 			models = availableModels(ctx);
 			memoryText = undefined;
 			if (!memoryRootUsable(config)) {
@@ -187,12 +192,12 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			});
 
 		pi.registerCommand("dream", {
-			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] [--keep-digests] | cancel | config)",
+			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] [--keep-digests] | cancel | config | settings)",
 			getArgumentCompletions: async (prefix) => dreamCompletions(prefix, models, await workerModelsFor(loadConfig(options).config.workerExtensions)),
 			handler: async (args, ctx) => {
 				const parsed = parseDreamArgs(args);
 				if (parsed.unknown !== undefined) {
-					return tell(ctx, `pi-dream: /dream does not understand "${parsed.unknown}"; it takes --model provider/model, --thinking level, --keep-digests, cancel or config.`, "error");
+					return tell(ctx, `pi-dream: /dream does not understand "${parsed.unknown}"; it takes --model provider/model, --thinking level, --keep-digests, cancel, config or settings.`, "error");
 				}
 				if (parsed.subcommand === "config") {
 					if (!ctx.hasUI) return;

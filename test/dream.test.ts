@@ -26,7 +26,7 @@ function setup(options: { plan?: WorkerPlan; config?: Record<string, unknown>; s
 	writeFileSync(planFile, JSON.stringify(options.plan ?? {}));
 	if (options.config) {
 		mkdirSync(join(agentDir, "dreams"), { recursive: true });
-		writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify(options.config));
+		writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify(options.config));
 	}
 	const sessions: string[] = [];
 	for (let n = 1; n <= (options.sessions ?? 1); n++) {
@@ -396,7 +396,7 @@ test("hardening: the preview lists each session with its date, project or cwd, a
 	assert.match(message, /^- 2026-12-01 /m);
 });
 
-test("model and thinking: a flag beats config.json, which beats the session; the preview names the source", async () => {
+test("model and thinking: a flag beats settings.json, which beats the session; the preview names the source", async () => {
 	const t = setup({ plan: {}, config: { model: "config/model", thinking: "low" } });
 	await t.start();
 	await t.run();
@@ -451,7 +451,7 @@ test("an argument /dream does not know is refused before anything runs, so a typ
 		const t = setup({ plan: {} });
 		await t.start();
 		await t.run(args, []);
-		assert.ok(t.messages().includes(`/dream does not understand "${unknown}"; it takes --model provider/model, --thinking level, --keep-digests, cancel or config.`), args);
+		assert.ok(t.messages().includes(`/dream does not understand "${unknown}"; it takes --model provider/model, --thinking level, --keep-digests, cancel, config or settings.`), args);
 		assert.deepEqual(t.session.dialogs, [], args);
 		assert.deepEqual(t.runDirs(), [], args);
 	}

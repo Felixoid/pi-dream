@@ -36,11 +36,11 @@ test("PI_DREAM_DIR, PI_DREAM_MEMORY and PI_CODING_AGENT_SESSION_DIR override the
 	assert.equal(config.sessionsDir, "/s");
 });
 
-test("config.json in the dream dir sets the host, limits and sessions dir", () => {
+test("settings.json in the dream dir sets the host, limits and sessions dir", () => {
 	const home = tempRoot();
 	const agentDir = join(home, "agent");
 	mkdirSync(join(agentDir, "dreams"), { recursive: true });
-	writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify({ host: "laptop", maxSessionsPerDream: 5, sessionsDir: "~/sessions" }));
+	writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify({ host: "laptop", maxSessionsPerDream: 5, sessionsDir: "~/sessions" }));
 	const { config } = loadConfig({ home, agentDir, env: {}, hostname: "ignored" });
 	assert.equal(config.host, "laptop");
 	assert.equal(config.maxSessionsPerDream, 5);
@@ -51,11 +51,49 @@ test("an unreadable config falls back to defaults with a warning", () => {
 	const home = tempRoot();
 	const agentDir = join(home, "agent");
 	mkdirSync(join(agentDir, "dreams"), { recursive: true });
-	writeFileSync(join(agentDir, "dreams", "config.json"), "{ not json");
+	writeFileSync(join(agentDir, "dreams", "settings.json"), "{ not json");
 	const { config, warnings } = loadConfig({ home, agentDir, env: {}, hostname: "h" });
 	assert.equal(config.host, "h");
 	assert.equal(warnings.length, 1);
-	assert.match(warnings[0]!, /config\.json/);
+	assert.match(warnings[0]!, /settings\.json/);
+});
+
+async function startSession(home: string, agentDir: string) {
+	const pi = fakePi();
+	createDreamExtension({ home, agentDir, hostname: "h", env: {} }).extension(pi.api);
+	const session = fakeCtx({ cwd: home });
+	await pi.emit("session_start", { reason: "startup" }, session.ctx);
+	return session.notifications;
+}
+
+test("an old config.json is moved to settings.json once, at session start, and its values load", async () => {
+	const home = tempRoot();
+	const agentDir = join(home, "agent");
+	const legacy = join(agentDir, "dreams", "config.json");
+	const settings = join(agentDir, "dreams", "settings.json");
+	mkdirSync(join(agentDir, "dreams"), { recursive: true });
+	writeFileSync(legacy, JSON.stringify({ host: "laptop" }));
+	const first = await startSession(home, agentDir);
+	assert.equal(first.length, 1);
+	assert.ok(first[0]!.message.includes(`moved ${legacy} to ${settings}`), first[0]!.message);
+	assert.ok(!existsSync(legacy));
+	assert.equal(loadConfig({ home, agentDir, env: {} }).config.host, "laptop");
+	assert.deepEqual(await startSession(home, agentDir), []);
+});
+
+test("with both files, settings.json wins, config.json stays, and session start says it is ignored", async () => {
+	const home = tempRoot();
+	const agentDir = join(home, "agent");
+	const legacy = join(agentDir, "dreams", "config.json");
+	const settings = join(agentDir, "dreams", "settings.json");
+	mkdirSync(join(agentDir, "dreams"), { recursive: true });
+	writeFileSync(legacy, JSON.stringify({ host: "old" }));
+	writeFileSync(settings, JSON.stringify({ host: "new" }));
+	const notifications = await startSession(home, agentDir);
+	assert.equal(notifications.length, 1);
+	assert.ok(notifications[0]!.message.includes(`${legacy} is ignored; the settings are in ${settings}`), notifications[0]!.message);
+	assert.ok(existsSync(legacy));
+	assert.equal(loadConfig({ home, agentDir, env: {} }).config.host, "new");
 });
 
 test("ensureLayout creates the default memory root and every folder in it", async () => {
@@ -109,18 +147,18 @@ test("hardening: an unknown config key, such as the old memoryRoot, is reported"
 	const home = tempRoot();
 	const agentDir = join(home, "agent");
 	mkdirSync(join(agentDir, "dreams"), { recursive: true });
-	writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify({ memoryRoot: "~/x", host: "h" }));
+	writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify({ memoryRoot: "~/x", host: "h" }));
 	const { warnings } = loadConfig({ home, agentDir, env: {} });
-	assert.deepEqual(warnings.map((w) => w.replace(/^.*config\.json: /, "")), ["unknown key memoryRoot is ignored"]);
+	assert.deepEqual(warnings.map((w) => w.replace(/^.*settings\.json: /, "")), ["unknown key memoryRoot is ignored"]);
 });
 
-test("model and thinking come from config.json; bad values are reported and ignored", () => {
+test("model and thinking come from settings.json; bad values are reported and ignored", () => {
 	const home = tempRoot();
 	const agentDir = join(home, "agent");
 	mkdirSync(join(agentDir, "dreams"), { recursive: true });
-	writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify({ model: "anthropic/claude-x", thinking: "high" }));
+	writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify({ model: "anthropic/claude-x", thinking: "high" }));
 	assert.deepEqual([loadConfig({ home, agentDir, env: {} }).config.model, loadConfig({ home, agentDir, env: {} }).config.thinking], ["anthropic/claude-x", "high"]);
-	writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify({ model: "no-slash", thinking: "max" }));
+	writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify({ model: "no-slash", thinking: "max" }));
 	const { config, warnings } = loadConfig({ home, agentDir, env: {} });
 	assert.equal(config.model, undefined);
 	assert.equal(config.thinking, undefined);

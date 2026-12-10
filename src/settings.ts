@@ -23,7 +23,7 @@ type Kind = "model" | "thinking" | "number" | "text" | "list" | "extensions";
 interface Field {
 	key: string;
 	kind: Kind;
-	/** What the setting means when it is not in config.json. */
+	/** What the setting means when it is not in settings.json. */
 	fallback: string;
 }
 
@@ -127,7 +127,7 @@ async function pick(ctx: ExtensionContext, field: Field, current: unknown, model
 	}
 }
 
-/** Drops values equal to their default, so config.json keeps only what the user changed. */
+/** Drops values equal to their default, so settings.json keeps only what the user changed. */
 function compact(draft: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(draft)) {
@@ -139,7 +139,7 @@ function compact(draft: Record<string, unknown>): Record<string, unknown> {
 	return out;
 }
 
-/** `/dream config`: one menu of every setting, saved to config.json only on Save. */
+/** `/dream config`: one menu of every setting, saved to settings.json only on Save. */
 export interface SettingsSources {
 	models: readonly ModelChoice[];
 	workerModelsFor: (extensions: readonly string[]) => Promise<Set<string> | undefined>;
@@ -150,14 +150,14 @@ export interface SettingsSources {
 export async function runSettings(ctx: ExtensionContext, environment: Environment, sources: SettingsSources): Promise<void> {
 	const dirs = resolveDirs(environment);
 	const warnings: string[] = [];
-	const draft: Record<string, unknown> = { ...readConfigFile(dirs.configFile, warnings) };
+	const draft: Record<string, unknown> = { ...readConfigFile(dirs.settingsFile, warnings) };
 	if (warnings.length > 0) ctx.ui.notify(["pi-dream:", ...warnings].join("\n"), "warning");
 	const all = fields(environment.hostname);
 	const title = [
 		"pi-dream settings",
 		`Dream dir: ${dirs.dreamDir} (${dirs.dreamDirSource === "default" ? "default; set PI_DREAM_DIR to change it" : `from ${dirs.dreamDirSource}`})`,
 		`Memory: ${dirs.memoryRoot} (${dirs.memoryRootSource === "default" ? "default; set PI_DREAM_MEMORY to change it" : `from ${dirs.memoryRootSource}`})`,
-		`Config file: ${dirs.configFile}`,
+		`Settings file: ${dirs.settingsFile}`,
 	].join("\n");
 	for (;;) {
 		const options = [...all.map((f) => line(f, draft)), SAVE, CANCEL];
@@ -171,8 +171,8 @@ export async function runSettings(ctx: ExtensionContext, environment: Environmen
 				ctx.ui.notify("pi-dream: model must look like provider/model.", "error");
 				continue;
 			}
-			await writeAtomic(dirs.configFile, `${JSON.stringify(compact(draft), null, 2)}\n`);
-			ctx.ui.notify(`pi-dream: saved ${dirs.configFile}; it applies to the next /dream.`);
+			await writeAtomic(dirs.settingsFile, `${JSON.stringify(compact(draft), null, 2)}\n`);
+			ctx.ui.notify(`pi-dream: saved ${dirs.settingsFile}; it applies to the next /dream.`);
 			return;
 		}
 		const field = all[options.indexOf(choice)];

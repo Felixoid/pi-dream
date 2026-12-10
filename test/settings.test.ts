@@ -11,18 +11,18 @@ import { choose, type Dialog, fakeCtx, fakePi, KEY, PLAIN_THEME, type Responder,
 function setup(existing?: Record<string, unknown>) {
 	const root = tempRoot();
 	const agentDir = join(root, "agent");
-	const file = join(agentDir, "dreams", "config.json");
+	const file = join(agentDir, "dreams", "settings.json");
 	if (existing) {
 		mkdirSync(join(agentDir, "dreams"), { recursive: true });
 		writeFileSync(file, JSON.stringify(existing));
 	}
 	const env = { PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writePlanWorker(root)}`, FAKE_MODELS: "test model" };
 	const options = { agentDir, home: root, hostname: "mc-fel", env };
-	const open = async (respond: Responder[]) => {
+	const open = async (respond: Responder[], subcommand = "config") => {
 		const pi = fakePi();
 		createDreamExtension(options).extension(pi.api);
 		const session = fakeCtx({ cwd: root, respond });
-		await pi.command("dream", "config", session.ctx);
+		await pi.command("dream", subcommand, session.ctx);
 		return session;
 	};
 	const saved = () => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
@@ -48,7 +48,15 @@ test("the settings menu shows every setting with its value or default, and the f
 	assert.deepEqual(menu.options.slice(-2), ["Save", "Cancel"]);
 });
 
-test("model and thinking are picked from lists, and Save writes config.json", async () => {
+test("/dream settings opens the same menu as /dream config, naming settings.json", async () => {
+	const t = setup({ maxSessionsPerDream: 5 });
+	const config = (await t.open([choose("Cancel")])).dialogs[0] as Extract<Dialog, { method: "select" }>;
+	const settings = (await t.open([choose("Cancel")], "settings")).dialogs[0] as Extract<Dialog, { method: "select" }>;
+	assert.deepEqual(settings, config);
+	assert.ok(settings.title.includes(`Settings file: ${t.file}`));
+});
+
+test("model and thinking are picked from lists, and Save writes settings.json", async () => {
 	const t = setup();
 	await t.open([choose("model:"), choose("anthropic/claude-x"), choose("thinking:"), choose("high"), choose("Save")]);
 	assert.deepEqual(t.saved(), { model: "anthropic/claude-x", thinking: "high" });

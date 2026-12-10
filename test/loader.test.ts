@@ -11,7 +11,7 @@ function setup(config?: Record<string, unknown>) {
 	const memoryRoot = join(root, "memory");
 	if (config) {
 		mkdirSync(join(agentDir, "dreams"), { recursive: true });
-		writeFileSync(join(agentDir, "dreams", "config.json"), JSON.stringify(config));
+		writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify(config));
 	}
 	const note = (path: string, frontmatter: string, body: string) => {
 		const file = join(memoryRoot, path);
