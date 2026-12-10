@@ -2,6 +2,28 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { getKeybindings } from "@earendil-works/pi-tui";
+import type { FuzzyPicker } from "../src/pick.ts";
+
+/** Keys as the terminal sends them. */
+export const KEY = { enter: "\r", escape: "\x1b", up: "\x1b[A", down: "\x1b[B", pageUp: "\x1b[5~", pageDown: "\x1b[6~" };
+
+/** A theme that leaves text as it is, so rendered lines compare as plain strings. */
+export const PLAIN_THEME = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as any;
+
+/**
+ * Drives a searchable picker the way a user would: types the answer and presses enter, or presses
+ * escape for no answer. The picker is recorded as a select dialog, so tests read it like one.
+ */
+function drivePicker(factory: (...args: any[]) => FuzzyPicker, answer: (dialog: Dialog) => unknown): Promise<unknown> {
+	return new Promise((resolve) => {
+		const picker = factory({ requestRender: () => {} }, PLAIN_THEME, getKeybindings(), resolve);
+		const choice = answer({ method: "select", title: picker.title, options: [...picker.options] });
+		if (choice === undefined) return picker.handleInput(KEY.escape);
+		for (const ch of String(choice)) picker.handleInput(ch);
+		picker.handleInput(KEY.enter);
+	});
+}
 
 type Handler = (event: any, ctx: any) => unknown;
 
@@ -104,6 +126,7 @@ export function fakeCtx(options: { cwd: string; sessionFile?: string; respond?: 
 			setStatus: () => {},
 			setWidget: () => {},
 			select: async (title: string, opts: string[]) => answer({ method: "select", title, options: opts }),
+			custom: (factory: (...args: any[]) => FuzzyPicker) => drivePicker(factory, answer),
 			confirm: async (title: string, message: string) => answer({ method: "confirm", title, message }),
 			input: async (title: string) => answer({ method: "input", title }),
 			editor: async (title: string, prefill = "") => answer({ method: "editor", title, prefill }),

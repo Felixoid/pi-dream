@@ -15,6 +15,7 @@ import {
 } from "./config.ts";
 import type { ModelChoice } from "./completions.ts";
 import { writeAtomic } from "./files.ts";
+import { searchableSelect } from "./pick.ts";
 import { UNAVAILABLE_HINT } from "./worker-models.ts";
 
 type Kind = "model" | "thinking" | "number" | "text" | "list" | "extensions";
@@ -68,7 +69,8 @@ const DONE = "Done";
 
 /** Stored as `~/…` when under home, so one config works on hosts with the same layout. */
 function tilde(path: string, home: string): string {
-	return path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+	if (path === home) return "~";
+	return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 /** A toggle list over the discovered extensions, plus any path typed in; returns the chosen paths, or undefined to keep. */
@@ -80,15 +82,15 @@ async function pickExtensions(ctx: ExtensionContext, current: unknown, candidate
 		const listed = [...known, ...[...chosen].filter((p) => !known.includes(p))];
 		const rows = listed.map((p) => `${chosen.has(p) ? "[x]" : "[ ]"} ${p}`);
 		const title = `workerExtensions: extensions the worker loads, for providers it lacks (${chosen.size} selected)`;
-		const choice = await ctx.ui.select(title, [reset, ...rows, ADD_PATH, DONE]);
+		const choice = await searchableSelect(ctx, title, [reset, ...rows, ADD_PATH, DONE]);
 		if (choice === undefined) return undefined;
 		if (choice === reset) return null;
 		if (choice === DONE) return chosen.size > 0 ? [...chosen] : null;
 		if (choice === ADD_PATH) {
 			const typed = (await ctx.ui.input("Extension path:", "~/.pi/agent/extensions/"))?.trim();
 			if (!typed) continue;
-			if (!existsSync(expandHome(typed, home))) ctx.ui.notify(`pi-dream: ${typed} does not exist.`, "error");
-			else chosen.add(tilde(expandHome(typed, home), home));
+			if (existsSync(expandHome(typed, home))) chosen.add(tilde(expandHome(typed, home), home));
+			else ctx.ui.notify(`pi-dream: ${typed} does not exist.`, "error");
 			continue;
 		}
 		const path = listed[rows.indexOf(choice)];
@@ -103,7 +105,7 @@ async function pick(ctx: ExtensionContext, field: Field, current: unknown, model
 	const reset = `${RESET} (${field.fallback})`;
 	if (field.kind === "model" || field.kind === "thinking") {
 		const values = field.kind === "model" ? modelOptions(models, workerModels) : [...THINKING_LEVELS];
-		const choice = await ctx.ui.select(`${field.key} (now ${current === undefined ? field.fallback : show(current)})`, [reset, ...values]);
+		const choice = await searchableSelect(ctx, `${field.key} (now ${current === undefined ? field.fallback : show(current)})`, [reset, ...values]);
 		if (choice === undefined) return undefined;
 		if (choice === reset) return null;
 		if (!choice.endsWith(UNAVAILABLE_MARK)) return choice;
@@ -159,7 +161,7 @@ export async function runSettings(ctx: ExtensionContext, environment: Environmen
 	].join("\n");
 	for (;;) {
 		const options = [...all.map((f) => line(f, draft)), SAVE, CANCEL];
-		const choice = await ctx.ui.select(title, options);
+		const choice = await searchableSelect(ctx, title, options);
 		if (choice === undefined || choice === CANCEL) {
 			ctx.ui.notify("pi-dream: settings not changed.");
 			return;

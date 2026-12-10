@@ -29,7 +29,8 @@ pi install npm:@felixoid/pi-dream
   are suggested as you type.
 - `/dream cancel`: stop a running dream. Nothing is filed and the sessions stay new.
 - `/dream config`: change the settings below in a menu; each value picker starts with "Reset to
-  default", and nothing is written until you choose Save.
+  default", and nothing is written until you choose Save. The menu and the model and extension
+  lists filter as you type and page with PgUp and PgDn.
 - `/dream ideas`: act on approved tooling ideas: put a work prompt in the editor, mark an idea done,
   or drop it with a reason.
 - `/dream-review`: walk every pending candidate from every host, oldest first: approve, edit,
@@ -46,8 +47,8 @@ package whose git checkout sits next to one of those, with a remote under the sa
 point at that checkout instead of going upstream.
 
 An approved idea goes to `ideas/` and is never loaded into sessions; it is for you, not the
-assistant. `/dream ideas` lists the open ones. "Work on it" puts a prompt in the editor that asks
-the session to plan the change and wait for your approval; for a package's resource, it asks for a
+assistant. `/dream ideas` lists the open ones; type to filter them. "Work on it" puts a prompt in
+the editor that asks the session to plan the change and wait for your approval; for a package's resource, it asks for a
 drafted issue or PR instead, and posts nothing. pi-dream itself never edits your tooling. When the
 change is made, the session closes the idea with the `dream_idea_done` tool (the idea file and one
 line on what changed); for a drafted issue or PR, it does so once you have posted it. Later

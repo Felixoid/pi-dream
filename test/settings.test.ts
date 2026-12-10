@@ -2,9 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { getKeybindings } from "@earendil-works/pi-tui";
 import { loadConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
-import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot, writePlanWorker } from "./helpers.ts";
+import type { FuzzyPicker } from "../src/pick.ts";
+import { choose, type Dialog, fakeCtx, fakePi, KEY, PLAIN_THEME, type Responder, tempRoot, writePlanWorker } from "./helpers.ts";
 
 function setup(existing?: Record<string, unknown>) {
 	const root = tempRoot();
@@ -149,4 +151,25 @@ test("Reset to default clears workerExtensions", async () => {
 	const t = setup({ workerExtensions: ["~/x.js"] });
 	await t.open([choose("workerExtensions:"), choose("Reset to default"), choose("Save")]);
 	assert.deepEqual(t.saved(), {});
+});
+
+test("the settings menu filters as you type, with the folders shown above the search line", async () => {
+	const t = setup();
+	const pi = fakePi();
+	createDreamExtension(t.options).extension(pi.api);
+	const session = fakeCtx({ cwd: t.root });
+	let rows: string[] = [];
+	session.ctx.ui.custom = (factory: (...args: any[]) => FuzzyPicker) =>
+		new Promise((resolve) => {
+			const menu = factory({ requestRender: () => {} }, PLAIN_THEME, getKeybindings(), resolve);
+			for (const ch of "keepr") menu.handleInput(ch);
+			rows = menu.render(400).map((l) => l.trim());
+			menu.handleInput(KEY.escape);
+		});
+	await pi.command("dream", "config", session.ctx);
+	assert.ok(rows.includes("pi-dream settings"));
+	assert.ok(rows.some((r) => r.startsWith("Dream dir: ")));
+	assert.ok(rows.includes("→ keepRuns: 10 (default)"));
+	assert.ok(!rows.some((r) => r.startsWith("model:")));
+	assert.match(session.notifications.at(-1)?.message ?? "", /settings not changed/);
 });

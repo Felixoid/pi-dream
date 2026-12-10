@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { writeAtomic } from "./files.ts";
 import { type IdeaFile, parseIdeaFile, serializeIdeaFile } from "./format.ts";
 import { appendOutcome } from "./outcomes.ts";
+import { searchableSelect } from "./pick.ts";
 import { ideaTitle } from "./review.ts";
 
 export interface IdeaEntry {
@@ -73,7 +74,7 @@ export async function runIdeas(ctx: ExtensionContext, memoryRoot: string, today:
 			return;
 		}
 		const labels = open.map((i) => `${ideaTitle(i.file.idea)} (${i.rel})`);
-		const picked = await ctx.ui.select(`Open tooling ideas (${open.length})`, labels);
+		const picked = await searchableSelect(ctx, `Open tooling ideas (${open.length})`, labels);
 		if (picked === undefined) return;
 		const entry = open[labels.indexOf(picked)];
 		if (!entry) continue;
