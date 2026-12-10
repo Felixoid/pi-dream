@@ -1,7 +1,8 @@
 # Meta-dreaming: a dream that learns from its own outcomes
 
-Status: in progress. Ownership and layer 1 are done and verified in real runs; idea closes record
-`by` (user or agent); the builder is not started. Written 2026-12-04, updated 2026-12-10. Start a new session at "Next steps" below.
+Status: in progress. Ownership and layer 1 are done and verified in real runs, idea closes record
+`by` (user or agent), and the builder is not started. Written 2026-12-04, updated 2026-12-10.
+Start a new session at "Next steps" below.
 
 ## Why
 
@@ -42,10 +43,12 @@ operator. The goal is a loop that runs without one: dream, propose, build, check
     target, invalid); supports applied straight to a note.
   - ideas (`src/ideas.ts`): done and dropped, with `by: user` from `/dream ideas` or `by: agent`
     from the `dream_idea_done` tool; the summary says which. The five closes before the field
-    were backfilled by hand on 2026-12-10.
+    were backfilled by hand on 2026-12-10. The summary cuts each reason to 120 characters; the
+    worker's `ideas/` copy keeps the full one.
   - run: the `skipped <group>: <reason>` lines from `worker.log`. The prompt asks for the tool's
     short name as the group (pi-lens, work-report, Rule 1), one line per tool, so repeats across
-    dreams can be counted; free-text names never repeated in the first two dreams.
+    dreams can be counted; free-text names never repeated in the first two dreams. Verified on
+    2026-12-10: one line per tool, and pi-lens reached "Friction skipped more than once".
 - Rejection reasons come from a pick list (too niche, belongs to a project, outdated, duplicate,
   wrong) plus "other" with free text. Past reasons such as "Too situational", "tooooooo nische" and
   "meh?" show that free text alone splits one cause into many spellings.
@@ -70,6 +73,10 @@ a dream's own proposal for the builder below. What is missing:
 - The dream cites outcome patterns, not only session friction, for example "the last 5 rejections
   say too niche; raise the bar for situational notes". That needs a second evidence type, outcome
   events instead of transcript entries, and filing must validate it.
+- A first such pattern: the review on 2026-12-10 rejected three proposals as "belongs to a
+  project" (two situational notes, one idea), all lessons from one product filed as general.
+  The worker sees them in `context/outcomes.md`; if later dreams keep doing it, that is the first
+  case for an outcome-cited idea.
 - pi-dream must count as the user's own code (see Ownership), so its ideas reach the builder instead
   of becoming upstream drafts.
 
@@ -169,27 +176,23 @@ The outcome log is the evidence for each step: built, accepted unedited, edited,
 
 In order; each is small unless marked.
 
-1. After the next dream, check its `worker.log`: pi-lens should appear as one `skipped pi-lens: ...`
-   line, so the summary's "Friction skipped more than once" section can fire. If names still
-   vary, revisit the prompt.
-2. Still untested with real data: editing a candidate before approving (the `edits` field), and a
+1. Still untested with real data: editing a candidate before approving (the `edits` field), and a
    candidate dropped at filing. Check the log when either happens.
-3. After the next dream, check that its run folder keeps `tooling.md` with pi-dream as yours, and
-   that `context/outcomes.md` says who closed each idea.
-4. Builder stage A (large): `/dream build` and the worker that prepares a change in a worktree.
+2. Builder stage A (large): `/dream build` and the worker that prepares a change in a worktree.
 
 Watch, no action yet:
 
 - An `already-settled` choice on `dream_idea_done`, once a done summary really means "already
   fixed".
-- "Ideas acted on" prints each done summary in full (some are 300 characters); shorten it if the
-  section grows.
+- "Belongs to a project" rejections in the next reviews (see layer 2).
+- Done summaries name commits; a hash from an unmerged branch goes stale after a rebase
+  (`d3c499c` in the tooling inventory idea). Harmless so far.
 
 ## Risks
 
 - Optimizing for approval: a worker that sees acceptance rates may propose only safe, generic
   notes. Keep the summary about reasons, never a rate to beat.
-- Too little data: layers 2 and 3 and stage B need volume; layer 1 collects it (121 events on
+- Too little data: layers 2 and 3 and stage B need volume; layer 1 collects it (140 events on
   2026-12-10, 70 of them backfilled). Five ideas were built by a session with the user approving
   each plan; none yet without one, so nobody knows if ideas are good enough to build unsupervised.
 - A feedback loop on its own prompt: every change still passes review until stage C, and changes
