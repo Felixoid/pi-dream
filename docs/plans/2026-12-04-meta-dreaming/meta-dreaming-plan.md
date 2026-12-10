@@ -1,7 +1,7 @@
 # Meta-dreaming: a dream that learns from its own outcomes
 
-Status: in progress. Ownership and layer 1 are done and verified in real runs; the builder is not
-started. Written 2026-12-04, updated 2026-12-10. Start a new session at "Next steps" below.
+Status: in progress. Ownership and layer 1 are done and verified in real runs; idea closes record
+`by` (user or agent); the builder is not started. Written 2026-12-04, updated 2026-12-10. Start a new session at "Next steps" below.
 
 ## Why
 
@@ -40,7 +40,9 @@ operator. The goal is a loop that runs without one: dream, propose, build, check
   - filing (`fileCandidates` in `src/dream.ts`): dropped candidates with the full reason, which
     the summary buckets (over the limit, unknown citation, copied text, secret, unknown project, bad
     target, invalid); supports applied straight to a note.
-  - ideas (`src/ideas.ts`): done and dropped, from `/dream ideas` or the `dream_idea_done` tool.
+  - ideas (`src/ideas.ts`): done and dropped, with `by: user` from `/dream ideas` or `by: agent`
+    from the `dream_idea_done` tool; the summary says which. The five closes before the field
+    were backfilled by hand on 2026-12-10.
   - run: the `skipped <group>: <reason>` lines from `worker.log`. The prompt asks for the tool's
     short name as the group (pi-lens, work-report, Rule 1), one line per tool, so repeats across
     dreams can be counted; free-text names never repeated in the first two dreams.
@@ -103,9 +105,11 @@ Done:
 Left:
 
 - An `ownedSources` map in the config, for a checkout that sits elsewhere. No case needs it yet.
-- Idea files filed before the fix keep a wrong `upstream` flag until fixed by hand:
-  `ideas/idea-dream-approved-ideas-builder.md` still says `upstream: "true"`. Verified: ideas
-  filed after the fix get `upstream: "false"` for pi-dream.
+- Idea files filed before the fix kept a wrong `upstream` flag; the one affected,
+  `ideas/idea-dream-approved-ideas-builder.md`, was fixed by hand on 2026-12-10. Ideas filed after
+  the fix get `upstream: "false"` for pi-dream.
+- Every run folder keeps the inventory the worker saw as `tooling.md`, to check owner labels
+  against the proposals.
 
 ### Who and when
 
@@ -118,9 +122,10 @@ Left:
   2026-12-09).
 - The idea file records the build: `status: built`, the branch or draft path, the test result.
 - Done: any session can close an idea with the `dream_idea_done` tool (idea file plus one line on
-  what changed), which writes the same file change and outcome event as `/dream ideas`. Dropping
-  an idea stays with the user. The work prompt names the tool and lists other open ideas for the
-  same target and name; four ideas were closed this way on 2026-12-10 (two Rule 3, two work-report).
+  what changed), which writes the same file change as `/dream ideas` and an outcome event with
+  `by: agent`. Dropping an idea stays with the user. The work prompt names the tool and lists other
+  open ideas for the same target and name; five ideas were closed this way on 2026-12-10 (two
+  Rule 3, two work-report, the tooling inventory).
 - No tools for reviewing candidates: review is the human gate, and agent rejections would mix
   with the user's reasons that layer 1 learns from.
 
@@ -164,18 +169,14 @@ The outcome log is the evidence for each step: built, accepted unedited, edited,
 
 In order; each is small unless marked.
 
-1. Fix `upstream: "true"` to `"false"` in `ideas/idea-dream-approved-ideas-builder.md`, by hand.
-2. After the next dream, check its `worker.log`: pi-lens should appear as one `skipped pi-lens: ...`
+1. After the next dream, check its `worker.log`: pi-lens should appear as one `skipped pi-lens: ...`
    line, so the summary's "Friction skipped more than once" section can fire. If names still
    vary, revisit the prompt.
-3. Still untested with real data: editing a candidate before approving (the `edits` field), and a
+2. Still untested with real data: editing a candidate before approving (the `edits` field), and a
    candidate dropped at filing. Check the log when either happens.
-4. Decide on a `by` field (`user` or `agent`) on outcome events. `/dream ideas` and
-   `dream_idea_done` write the same `done` event today; stage B needs to tell them apart. The
-   four tool-closed events from 2026-12-10 would be backfilled as `agent`.
-5. Small owned idea ready for `/dream ideas`: `ideas/dream-retain-tooling-inventory.md` (keep the
-   tooling inventory after a run, opt in, to check owner labels).
-6. Builder stage A (large): `/dream build` and the worker that prepares a change in a worktree.
+3. After the next dream, check that its run folder keeps `tooling.md` with pi-dream as yours, and
+   that `context/outcomes.md` says who closed each idea.
+4. Builder stage A (large): `/dream build` and the worker that prepares a change in a worktree.
 
 Watch, no action yet:
 
@@ -189,7 +190,7 @@ Watch, no action yet:
 - Optimizing for approval: a worker that sees acceptance rates may propose only safe, generic
   notes. Keep the summary about reasons, never a rate to beat.
 - Too little data: layers 2 and 3 and stage B need volume; layer 1 collects it (121 events on
-  2026-12-10, 70 of them backfilled). Four ideas were built by a session with the user approving
+  2026-12-10, 70 of them backfilled). Five ideas were built by a session with the user approving
   each plan; none yet without one, so nobody knows if ideas are good enough to build unsupervised.
 - A feedback loop on its own prompt: every change still passes review until stage C, and changes
   to pi-dream stay in versioned code.
