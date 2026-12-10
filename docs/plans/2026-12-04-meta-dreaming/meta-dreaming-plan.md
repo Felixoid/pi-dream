@@ -1,6 +1,7 @@
 # Meta-dreaming: a dream that learns from its own outcomes
 
-Status: idea, not started. Written 2026-12-04, updated 2026-12-09.
+Status: in progress. Ownership and layer 1 are done and verified in real runs; the builder is not
+started. Written 2026-12-04, updated 2026-12-10. Start a new session at "Next steps" below.
 
 ## Why
 
@@ -23,23 +24,26 @@ operator. The goal is a loop that runs without one: dream, propose, build, check
 
 ## Layers, cheapest first
 
-### 1. Outcome log (done, except the backfill run and run coverage)
+### 1. Outcome log (done)
 
-- A new `src/outcomes.ts` appends one JSON line per event to `memory/outcomes/<host>.jsonl`: date,
-  source (review, filing, ideas, builder), action, note kind or idea target, outcome, reason, and an
-  edit summary when the user edited before approving (kind changed, `when` rewritten, body shorter
-  or longer, projects changed). Only the summary, not the diff: the approved note stays in
-  `notes/` anyway.
+- `src/outcomes.ts` appends one JSON line per event to `memory/outcomes/<host>.jsonl`: date,
+  source (review, filing, ideas, run), outcome, kind, action, subject, reason, and an edit summary
+  when the user edited before approving (kind changed, `when` rewritten, body shorter or longer,
+  projects changed). Only the summary, not the diff: the approved note stays in `notes/` anyway.
+- The subject is the candidate's or idea file's slug, so an idea's approval and its closing match;
+  for a support applied at filing it is the note path; for skipped friction, the group name.
 - The host in the file name is the host that wrote the event, so synced hosts never write the same
-  file. `config.ts` creates `outcomes/` with the other folders.
+  file. The first write creates `outcomes/`.
 - Hook points:
   - review (`src/review.ts`): approve, edit, reject, and skip, which leaves no trace today.
     `ReviewContext` needs the host.
-  - filing (`fileCandidates` in `src/dream.ts`): dropped candidates, with the free text reason
-    mapped to a category (limit, citation, verbatim, secret, invalid, target); supports applied
-    straight to a note.
-  - ideas (`src/ideas.ts`): done and dropped.
-  - run: the `skipped <group>: <reason>` lines from `worker.log`.
+  - filing (`fileCandidates` in `src/dream.ts`): dropped candidates with the full reason, which
+    the summary buckets (over the limit, unknown citation, copied text, secret, unknown project, bad
+    target, invalid); supports applied straight to a note.
+  - ideas (`src/ideas.ts`): done and dropped, from `/dream ideas` or the `dream_idea_done` tool.
+  - run: the `skipped <group>: <reason>` lines from `worker.log`. The prompt asks for the tool's
+    short name as the group (pi-lens, work-report, Rule 1), one line per tool, so repeats across
+    dreams can be counted; free-text names never repeated in the first two dreams.
 - Rejection reasons come from a pick list (too niche, belongs to a project, outdated, duplicate,
   wrong) plus "other" with free text. Past reasons such as "Too situational", "tooooooo nische" and
   "meh?" show that free text alone splits one cause into many spellings.
@@ -48,9 +52,13 @@ operator. The goal is a loop that runs without one: dream, propose, build, check
   copied into the run.
 - Show reasons and patterns, not an acceptance score, so the worker calibrates instead of chasing
   approval.
-- Backfill once from `rejected/`, `ideas/` and `notes/` (approvals too, or the summary reads as
-  "everything gets rejected"), into `outcomes/backfill.jsonl`. A throwaway script, not a feature.
-- Not done: per-run coverage in the summary. `run.json` keeps it per run already.
+- Backfilled once (2026-12-10, 70 events) from `rejected/`, `ideas/` and `notes/` into
+  `outcomes/backfill.jsonl`, approvals included, or the summary read as "everything gets
+  rejected". Notes had no approval date, so `updated` stands in.
+- Verified in real runs on 2026-12-10: the worker gets `context/outcomes.md`, filing and skipped
+  friction are logged, the reject pick list works, and the worker cited a past "outdated"
+  rejection when it skipped re-proposing a fix.
+- Not done: per-run coverage in the summary; `run.json` keeps it per run already.
 
 ### 2. Self-ideas
 
@@ -95,7 +103,9 @@ Done:
 Left:
 
 - An `ownedSources` map in the config, for a checkout that sits elsewhere. No case needs it yet.
-- Idea files already filed with a wrong `upstream` flag are fixed by hand.
+- Idea files filed before the fix keep a wrong `upstream` flag until fixed by hand:
+  `ideas/idea-dream-approved-ideas-builder.md` still says `upstream: "true"`. Verified: ideas
+  filed after the fix get `upstream: "false"` for pi-dream.
 
 ### Who and when
 
@@ -109,7 +119,10 @@ Left:
 - The idea file records the build: `status: built`, the branch or draft path, the test result.
 - Done: any session can close an idea with the `dream_idea_done` tool (idea file plus one line on
   what changed), which writes the same file change and outcome event as `/dream ideas`. Dropping
-  an idea stays with the user.
+  an idea stays with the user. The work prompt names the tool and lists other open ideas for the
+  same target and name; four ideas were closed this way on 2026-12-10 (two Rule 3, two work-report).
+- No tools for reviewing candidates: review is the human gate, and agent rejections would mix
+  with the user's reasons that layer 1 learns from.
 
 ### Routing by owner
 
@@ -143,17 +156,41 @@ The outcome log is the evidence for each step: built, accepted unedited, edited,
 
 ## First milestone
 
-1. Ownership fix in `src/tooling.ts` (done, see Ownership comes first).
-2. Layer 1: outcome log, `context/outcomes.md`, pick list for reasons, backfill (done; the
-   backfill waits for the user to run it).
+1. Ownership fix in `src/tooling.ts` (done).
+2. Layer 1: outcome log, `context/outcomes.md`, pick list for reasons, backfill (done).
 3. Builder stage A on owned targets; the first idea it builds is the builder idea itself.
+
+## Next steps
+
+In order; each is small unless marked.
+
+1. Fix `upstream: "true"` to `"false"` in `ideas/idea-dream-approved-ideas-builder.md`, by hand.
+2. After the next dream, check its `worker.log`: pi-lens should appear as one `skipped pi-lens: ...`
+   line, so the summary's "Friction skipped more than once" section can fire. If names still
+   vary, revisit the prompt.
+3. Still untested with real data: editing a candidate before approving (the `edits` field), and a
+   candidate dropped at filing. Check the log when either happens.
+4. Decide on a `by` field (`user` or `agent`) on outcome events. `/dream ideas` and
+   `dream_idea_done` write the same `done` event today; stage B needs to tell them apart. The
+   four tool-closed events from 2026-12-10 would be backfilled as `agent`.
+5. Small owned idea ready for `/dream ideas`: `ideas/dream-retain-tooling-inventory.md` (keep the
+   tooling inventory after a run, opt in, to check owner labels).
+6. Builder stage A (large): `/dream build` and the worker that prepares a change in a worktree.
+
+Watch, no action yet:
+
+- An `already-settled` choice on `dream_idea_done`, once a done summary really means "already
+  fixed".
+- "Ideas acted on" prints each done summary in full (some are 300 characters); shorten it if the
+  section grows.
 
 ## Risks
 
 - Optimizing for approval: a worker that sees acceptance rates may propose only safe, generic
   notes. Keep the summary about reasons, never a rate to beat.
-- Too little data: layers 2 and 3 and stage B need volume; layer 1 starts collecting it. No idea has
-  been built yet, even by hand, so nobody knows if ideas are good enough to build unsupervised.
+- Too little data: layers 2 and 3 and stage B need volume; layer 1 collects it (121 events on
+  2026-12-10, 70 of them backfilled). Four ideas were built by a session with the user approving
+  each plan; none yet without one, so nobody knows if ideas are good enough to build unsupervised.
 - A feedback loop on its own prompt: every change still passes review until stage C, and changes
   to pi-dream stay in versioned code.
 - Evidence format: dream notes and dream ideas cite review events, so filing must validate a second
