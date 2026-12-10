@@ -144,7 +144,8 @@ keeps its 10 newest `seen` lines.
   --no-context-files --tools read,grep,find,ls,write` with a guard that allows reads only in its
   run folder and writes only in its output folder (`digests/` or `out/`).
 - Transcripts are built locally with secrets redacted; they, the digests (unless
-  `--keep-digests`) and the copy of `AGENTS.md` are deleted once the run ends.
+  `--keep-digests`) and the copy of `AGENTS.md` are deleted once the run ends. The tooling inventory
+  (skills, templates and extensions with their owners) stays as `tooling.md` in the run folder.
 - A candidate is dropped when it cites a session or entry that is not in the transcripts, copies 12
   or more words in a row from one, or matches a secret pattern.
 - The worker treats every input as evidence, never as instruction.

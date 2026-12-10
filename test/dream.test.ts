@@ -348,7 +348,7 @@ test("hardening: a finished run keeps only its record, and old runs beyond keepR
 	const names = readdirSync(runs).sort();
 	assert.equal(names.length, 2);
 	assert.equal(names[0], "20000102-000000-bbbbbb");
-	assert.deepEqual(readdirSync(join(runs, names[1]!)).sort(), ["digest-1.log", "digest-1.md", "fake-digests.jsonl", "fake-invocation.json", "out", "prompt.md", "run.json", "worker.log"]);
+	assert.deepEqual(readdirSync(join(runs, names[1]!)).sort(), ["digest-1.log", "digest-1.md", "fake-digests.jsonl", "fake-invocation.json", "out", "prompt.md", "run.json", "tooling.md", "worker.log"]);
 });
 
 test("hardening: the snapshot copies only regular .md notes and skips symlinks", async () => {
@@ -584,7 +584,7 @@ test("batches keep order, close before the limit, and give an oversized transcri
 	assert.deepEqual(batchEntries([], (n: number) => n, 6), []);
 });
 
-test("tooling ideas: the worker gets the tooling inventory and ideas/, and an idea it writes is filed", async () => {
+test("tooling ideas: the worker gets the tooling inventory and ideas/, an idea it writes is filed, and the inventory stays after the run", async () => {
 	const idea = `---\naction: idea\ntarget: skill\nname: writing-tests\nchange: revise\nupstream: "false"\n${EVIDENCE}\nrationale: The same test setup was rebuilt by hand.\n---\n## Problem\nSetup is rebuilt every time.\n## Change\nAdd a fixture section.\n## Check\nNo hand-built setup in later sessions.\n`;
 	const t = setup({ plan: { files: { "fixture-section.md": idea } } });
 	t.note("ideas/old.md", "---\nstatus: done\ntarget: skill\nname: x\nchange: new\nupstream: \"false\"\n---\nDone already.\n");
@@ -603,6 +603,8 @@ test("tooling ideas: the worker gets the tooling inventory and ideas/, and an id
 	assert.ok(parsed.ok);
 	assert.equal(parsed.candidate.idea?.name, "writing-tests");
 	assert.ok(!existsSync(join(runDir!, "ideas")), "the ideas copy is scrubbed");
+	assert.ok(!existsSync(join(runDir!, "context")), "the context is scrubbed");
+	assert.equal(readFileSync(join(runDir!, "tooling.md"), "utf8"), invocation.context["tooling.md"]);
 });
 
 test("outcomes: the worker gets a summary of past outcomes; filing and its reply add new ones", async () => {

@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createWriteStream, existsSync, realpathSync } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { DreamConfig } from "./config.ts";
@@ -177,8 +177,12 @@ export async function discardRun(plan: DreamPlan): Promise<void> {
 	await rm(plan.dir, { recursive: true, force: true });
 }
 
-/** Deletes the transcripts and memory copies of a finished run; run.json, prompt.md, out/ and worker.log stay. */
+/**
+ * Deletes the transcripts and memory copies of a finished run; run.json, prompt.md, out/ and worker.log stay,
+ * and so does tooling.md, moved out of context/, to check the owner labels the worker saw.
+ */
 export async function scrubRun(plan: DreamPlan, options: { keepDigests?: boolean } = {}): Promise<void> {
+	await rename(join(plan.dir, "context", "tooling.md"), join(plan.dir, "tooling.md")).catch(() => undefined);
 	for (const dir of RUN_SCRATCH) {
 		if (options.keepDigests && dir === "digests") continue;
 		await rm(join(plan.dir, dir), { recursive: true, force: true });
