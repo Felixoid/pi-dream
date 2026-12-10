@@ -31,6 +31,7 @@ test("the worker prompt keeps its safety and quality rules", () => {
 		["a workaround note does not replace an idea", /does not replace an idea to fix the tool/],
 		["ideas cite their friction entries", /An idea cites the entries its friction lines name,\s+not nearby turning points/],
 		["the reply names skipped friction", /skipped <group>: <reason>/],
+		["skipped tooling friction is named by the tool alone, once per tool", /by its short name\s+\(pi-lens, work-report, Rule 1\), one line per tool; the details go in the reason/],
 		["the note-only rule sits with notes", /## Kinds of notes\n\nA note must change how the assistant works next time\./],
 	];
 	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);

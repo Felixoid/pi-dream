@@ -186,7 +186,10 @@ Write each proposal as its own file in ${input.outDir}/, named <short-slug>.md (
 dashes). Write nowhere else. Frontmatter is YAML: double-quote any value that starts with @, \`,
 [, {, *, &, !, |, >, %, or a quote, or that contains ": " or " #". When done, reply with how many
 notes and ideas you wrote, then one line per friction group you did not turn into an idea, as
-"skipped <group>: <reason>".
+"skipped <group>: <reason>". Name a group about the user's tooling by that tool, skill, extension
+or rule alone, by its short name
+(pi-lens, work-report, Rule 1), one line per tool; the details go in the reason. Later dreams
+count how often the same name was skipped.
 
 A new note:
 
