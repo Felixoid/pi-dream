@@ -340,7 +340,7 @@ class Review {
 		}
 	}
 
-	/** An idea touches no note: approving files it in ideas/ for the user to act on with /dream ideas. */
+	/** An idea touches no note: approving files it in ideas/ for the user to act on with /dream-ideas. */
 	private async oneIdea(p: Pending, proposed: Idea, index: number, total: number): Promise<Outcome> {
 		let idea = proposed;
 		for (;;) {
@@ -365,7 +365,7 @@ class Review {
 			if (!(await this.stillPending(p))) return "elsewhere";
 			const file: IdeaFile = { status: "open", idea, seen: evidenceSeen(p.candidate), created: this.r.today, updated: this.r.today };
 			const name = await writeUnique(this.path("ideas"), slugOf(p.rel), serializeIdeaFile(file));
-			this.notify(`pi-dream: wrote ideas/${name}; act on it with /dream ideas.`);
+			this.notify(`pi-dream: wrote ideas/${name}; act on it with /dream-ideas.`);
 			await this.removeCandidate(p);
 			await this.record(p, "approved", { edits: ideaEdits(proposed, idea) });
 			return "approved";

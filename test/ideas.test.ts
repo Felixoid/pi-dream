@@ -101,7 +101,7 @@ test("review shows an idea, and approving files it in ideas/ as open with its se
 	const parsed = parseIdeaFile(t.read("ideas/batch-checkpoints.md"));
 	assert.ok(parsed.ok);
 	assert.deepEqual(parsed.file, { status: "open", idea: IDEA, seen: ["mc-fel 2026-12-01 s-1"], created: "2026-12-03", updated: "2026-12-03" });
-	assert.match(messages(s), /wrote ideas\/batch-checkpoints\.md; act on it with \/dream ideas/);
+	assert.match(messages(s), /wrote ideas\/batch-checkpoints\.md; act on it with \/dream-ideas/);
 });
 
 test("an idea can be edited before approval, and rejecting one keeps its body in rejected/", async () => {
@@ -123,12 +123,12 @@ test("an idea can be edited before approval, and rejecting one keeps its body in
 	assert.match(rejected, /Proposed idea:\n## Problem/);
 });
 
-test("/dream ideas puts a work prompt in the editor, and marks ideas done or dropped", async () => {
+test("/dream-ideas puts a work prompt in the editor, and marks ideas done or dropped", async () => {
 	const t = setup();
 	t.write("ideas/upstream.md", serializeIdeaFile({ status: "open", idea: IDEA, seen: [] }));
 	t.write("ideas/local.md", serializeIdeaFile({ status: "open", idea: { ...IDEA, name: "my-skill", upstream: false }, seen: [] }));
 	t.write("ideas/old.md", serializeIdeaFile({ status: "done", idea: { ...IDEA, name: "finished" }, seen: [] }));
-	const work = await t.command("dream", "ideas", [
+	const work = await t.command("dream-ideas", "", [
 		(d) => {
 			assert.deepEqual(d.method === "select" ? d.options : [], [
 				"revise skill my-skill (ideas/local.md)",
@@ -142,7 +142,7 @@ test("/dream ideas puts a work prompt in the editor, and marks ideas done or dro
 	assert.match(work.editorText[0]!, /^Work on this pi-dream tooling idea from \S+ideas\/upstream\.md: revise skill pwk-executing-tasks \(upstream\)\./);
 	assert.match(work.editorText[0]!, /## Change\nBatch them\./);
 	assert.match(work.editorText[0]!, /do not edit the installed files\. Draft an issue or a PR description[\s\S]*post nothing/);
-	await t.command("dream", "ideas", [choose("revise skill my-skill"), choose("Mark as done"), choose("revise skill pwk-executing-tasks"), choose("Drop it"), (d) => (assert.equal(d.method, "input"), "solved upstream")]);
+	await t.command("dream-ideas", "", [choose("revise skill my-skill"), choose("Mark as done"), choose("revise skill pwk-executing-tasks"), choose("Drop it"), (d) => (assert.equal(d.method, "input"), "solved upstream")]);
 	const done = parseIdeaFile(t.read("ideas/local.md"));
 	const dropped = parseIdeaFile(t.read("ideas/upstream.md"));
 	assert.ok(done.ok && dropped.ok);
@@ -154,14 +154,14 @@ test("/dream ideas puts a work prompt in the editor, and marks ideas done or dro
 		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "local", by: "user" },
 		{ date: "2026-12-03", source: "ideas", outcome: "dropped", kind: "idea", action: "idea", subject: "upstream", reason: "solved upstream", by: "user" },
 	]);
-	const none = await t.command("dream", "ideas", []);
+	const none = await t.command("dream-ideas", "", []);
 	assert.match(messages(none), /no open ideas/);
 });
 
 test("a local idea's work prompt asks for a plan first, then for dream_idea_done with the file", async () => {
 	const t = setup();
 	t.write("ideas/local.md", serializeIdeaFile({ status: "open", idea: { ...IDEA, upstream: false }, seen: [] }));
-	const s = await t.command("dream", "ideas", [choose("revise skill"), choose("Work on it")]);
+	const s = await t.command("dream-ideas", "", [choose("revise skill"), choose("Work on it")]);
 	assert.match(s.editorText[0]!, /Plan the change first and wait for my approval before editing files\./);
 	assert.ok(s.editorText[0]!.endsWith(`When the change is made, call dream_idea_done with ${join(t.memoryRoot, "ideas", "local.md")} and one line on what changed and where.`));
 	assert.ok(existsSync(join(t.memoryRoot, "ideas", "local.md")));
@@ -174,17 +174,17 @@ test("the work prompt names other open ideas for the same target and name, and o
 	t.write("ideas/rule3-b.md", serializeIdeaFile({ status: "open", idea: rule3, seen: [] }));
 	t.write("ideas/rule3-old.md", serializeIdeaFile({ status: "done", idea: rule3, seen: [] }));
 	t.write("ideas/rule1.md", serializeIdeaFile({ status: "open", idea: { ...rule3, name: "Rule 1" }, seen: [] }));
-	const s = await t.command("dream", "ideas", [choose("revise agents-rule Rule 3 (ideas/rule3-a.md)"), choose("Work on it")]);
+	const s = await t.command("dream-ideas", "", [choose("revise agents-rule Rule 3 (ideas/rule3-a.md)"), choose("Work on it")]);
 	const line = `Other open ideas for the same agents-rule, to read before planning and close too if this change settles them: ${join(t.memoryRoot, "ideas", "rule3-b.md")}.`;
 	assert.ok(s.editorText[0]!.includes(`\n${line}\nPlan the change first`), s.editorText[0]);
-	const alone = await t.command("dream", "ideas", [choose("revise agents-rule Rule 1"), choose("Work on it")]);
+	const alone = await t.command("dream-ideas", "", [choose("revise agents-rule Rule 1"), choose("Work on it")]);
 	assert.doesNotMatch(alone.editorText[0]!, /Other open ideas/);
 });
 
 test("an upstream idea's work prompt asks for dream_idea_done only after the user posts the draft", async () => {
 	const t = setup();
 	t.write("ideas/upstream.md", serializeIdeaFile({ status: "open", idea: IDEA, seen: [] }));
-	const s = await t.command("dream", "ideas", [choose("revise skill"), choose("Work on it")]);
+	const s = await t.command("dream-ideas", "", [choose("revise skill"), choose("Work on it")]);
 	assert.ok(s.editorText[0]!.endsWith(`Once I have posted it, call dream_idea_done with ${join(t.memoryRoot, "ideas", "upstream.md")} and one line on where it went.`));
 });
 

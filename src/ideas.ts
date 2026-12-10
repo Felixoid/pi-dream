@@ -36,7 +36,7 @@ function relatedIdeas(entry: IdeaEntry, open: readonly IdeaEntry[]): IdeaEntry[]
 	return open.filter((o) => o.rel !== entry.rel && o.file.status === "open" && o.file.idea.target === target && o.file.idea.name === name);
 }
 
-/** The prompt `/dream ideas` puts in the editor; the session then plans the change under the user's usual rules. */
+/** The prompt `/dream-ideas` puts in the editor; the session then plans the change under the user's usual rules. */
 export function workPrompt(entry: IdeaEntry, memoryRoot: string, related: readonly IdeaEntry[] = []): string {
 	const { idea } = entry.file;
 	const how = idea.upstream

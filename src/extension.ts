@@ -62,27 +62,35 @@ function kilobytes(bytes: number): string {
 }
 
 interface DreamArgs {
-	subcommand?: "cancel" | "config" | "ideas";
+	subcommand?: "cancel" | "config";
 	model?: string;
 	thinking?: string;
 	keepDigests?: boolean;
 	/** The user's tooling as the worker sees it; filled by the command handler, which has the pi API. */
 	tooling?: string;
+	/** The first word the parser could not read; a typo must not start a dream with defaults. */
+	unknown?: string;
 }
 
 function parseDreamArgs(args: string): DreamArgs {
 	const words = args.trim().split(/\s+/).filter(Boolean);
-	if (words[0] === "cancel" || words[0] === "config" || words[0] === "ideas") return { subcommand: words[0] };
-	const flag = (name: string) => {
-		const i = words.indexOf(name);
-		return i >= 0 ? words[i + 1] : undefined;
-	};
+	if (words[0] === "cancel" || words[0] === "config") return words.length === 1 ? { subcommand: words[0] } : { unknown: words[1] };
 	const parsed: DreamArgs = {};
-	const model = flag("--model");
-	const thinking = flag("--thinking");
-	if (model) parsed.model = model;
-	if (thinking) parsed.thinking = thinking;
-	if (words.includes("--keep-digests")) parsed.keepDigests = true;
+	for (let i = 0; i < words.length; i++) {
+		const word = words[i];
+		const value = words[i + 1];
+		if (word === "--keep-digests") {
+			parsed.keepDigests = true;
+		} else if (word === "--model" && value) {
+			parsed.model = value;
+			i++;
+		} else if (word === "--thinking" && value) {
+			parsed.thinking = value;
+			i++;
+		} else {
+			return { unknown: word };
+		}
+	}
 	return parsed;
 }
 
@@ -179,20 +187,17 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			});
 
 		pi.registerCommand("dream", {
-			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] [--keep-digests] | cancel | config | ideas)",
+			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] [--keep-digests] | cancel | config)",
 			getArgumentCompletions: async (prefix) => dreamCompletions(prefix, models, await workerModelsFor(loadConfig(options).config.workerExtensions)),
 			handler: async (args, ctx) => {
 				const parsed = parseDreamArgs(args);
+				if (parsed.unknown !== undefined) {
+					return tell(ctx, `pi-dream: /dream does not understand "${parsed.unknown}"; it takes --model provider/model, --thinking level, --keep-digests, cancel or config.`, "error");
+				}
 				if (parsed.subcommand === "config") {
 					if (!ctx.hasUI) return;
 					const extensions = await findExtensions(ctx.cwd);
 					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions });
-				}
-				if (parsed.subcommand === "ideas") {
-					if (!ctx.hasUI) return;
-					const cfg = await commandConfig(ctx);
-					if (cfg) await runIdeas(ctx, cfg.memoryRoot, localDate(now()), cfg.host);
-					return;
 				}
 				if (parsed.subcommand === "cancel") {
 					if (!running) return tell(ctx, "pi-dream: no dream is running.");
@@ -214,6 +219,15 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		pi.registerCommand("dream-review", {
 			description: "Review pending dream candidates from every host, oldest first",
 			handler: async (_args, ctx) => review(ctx),
+		});
+
+		pi.registerCommand("dream-ideas", {
+			description: "Act on approved tooling ideas: work on one, mark it done or drop it",
+			handler: async (_args, ctx) => {
+				if (!ctx.hasUI) return;
+				const cfg = await commandConfig(ctx);
+				if (cfg) await runIdeas(ctx, cfg.memoryRoot, localDate(now()), cfg.host);
+			},
 		});
 
 		pi.registerTool({

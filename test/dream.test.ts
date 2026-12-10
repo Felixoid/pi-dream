@@ -439,6 +439,24 @@ test("an unknown --thinking level is refused before anything runs", async () => 
 	assert.deepEqual(t.runDirs(), []);
 });
 
+test("an argument /dream does not know is refused before anything runs, so a typo never starts a dream", async () => {
+	const cases = [
+		["ideas", "ideas"],
+		["--keep-digest", "--keep-digest"],
+		["--model a/b extra", "extra"],
+		["--model", "--model"],
+		["config now", "now"],
+	];
+	for (const [args, unknown] of cases) {
+		const t = setup({ plan: {} });
+		await t.start();
+		await t.run(args, []);
+		assert.ok(t.messages().includes(`/dream does not understand "${unknown}"; it takes --model provider/model, --thinking level, --keep-digests, cancel or config.`), args);
+		assert.deepEqual(t.session.dialogs, [], args);
+		assert.deepEqual(t.runDirs(), [], args);
+	}
+});
+
 test("the /dream command suggests its arguments, including the session's models", async () => {
 	const t = setup({ plan: {} });
 	await t.start();

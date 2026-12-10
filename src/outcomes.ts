@@ -19,7 +19,7 @@ export interface OutcomeEvent {
 	reason?: string;
 	/** What the user changed before approving. */
 	edits?: string[];
-	/** Who closed an idea: the user in /dream ideas, or an agent through dream_idea_done. */
+	/** Who closed an idea: the user in /dream-ideas, or an agent through dream_idea_done. */
 	by?: "user" | "agent";
 }
 

@@ -16,7 +16,6 @@ export interface ModelChoice {
 const SUBCOMMANDS: Completion[] = [
 	{ value: "cancel", label: "cancel", description: "stop the running dream" },
 	{ value: "config", label: "config", description: "change pi-dream settings" },
-	{ value: "ideas", label: "ideas", description: "act on approved tooling ideas" },
 ];
 const FLAGS = ["--model", "--thinking", "--keep-digests"];
 

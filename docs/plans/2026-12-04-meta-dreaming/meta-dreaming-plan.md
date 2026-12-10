@@ -11,7 +11,7 @@ how its proposals fared: which kinds you approve, which you reject and why, what
 approving.
 
 Approved ideas also go nowhere on their own. On 2026-12-09 `ideas/` held 25 ideas and none was done:
-`/dream ideas` only puts a prompt in the editor, and nothing picks an idea up. The loop stalls at the
+`/dream-ideas` only puts a prompt in the editor, and nothing picks an idea up. The loop stalls at the
 operator. The goal is a loop that runs without one: dream, propose, build, check the outcome, learn.
 
 ## Signals
@@ -41,7 +41,7 @@ operator. The goal is a loop that runs without one: dream, propose, build, check
   - filing (`fileCandidates` in `src/dream.ts`): dropped candidates with the full reason, which
     the summary buckets (over the limit, unknown citation, copied text, secret, unknown project, bad
     target, invalid); supports applied straight to a note.
-  - ideas (`src/ideas.ts`): done and dropped, with `by: user` from `/dream ideas` or `by: agent`
+  - ideas (`src/ideas.ts`): done and dropped, with `by: user` from `/dream-ideas` or `by: agent`
     from the `dream_idea_done` tool; the summary says which. The five closes before the field
     were backfilled by hand on 2026-12-10. The summary cuts each reason to 120 characters; the
     worker's `ideas/` copy keeps the full one.
@@ -121,15 +121,18 @@ Left:
 ### Who and when
 
 - A third worker, the builder, separate from the dream worker; the dream worker stays read-only.
-- `/dream build` lists the open ideas and asks which one to build, like `/dream ideas`; with no
+- `/dream-build` lists the open ideas and asks which one to build, like `/dream-ideas`; with no
   operator, the idle trigger picks the next owned idea itself. One idea per run, with a time and
   token budget.
+- Its own command, like `/dream-review` and `/dream-ideas`, not a `/dream` subcommand: a build has
+  its own flags (model, budget, idea), its own cancel and status, which would be ambiguous next
+  to the dream's. `/dream ideas` moved to `/dream-ideas` for the same reason, before anyone used it.
 - It skips an idea whose target and rule or file match another open idea, and proposes a merge
   instead. Two hosts dreaming at once can propose the same change (two Rule 3 revisions on
   2026-12-09).
 - The idea file records the build: `status: built`, the branch or draft path, the test result.
 - Done: any session can close an idea with the `dream_idea_done` tool (idea file plus one line on
-  what changed), which writes the same file change as `/dream ideas` and an outcome event with
+  what changed), which writes the same file change as `/dream-ideas` and an outcome event with
   `by: agent`. Dropping an idea stays with the user. The work prompt names the tool and lists other
   open ideas for the same target and name; five ideas were closed this way on 2026-12-10 (two
   Rule 3, two work-report, the tooling inventory).
@@ -178,7 +181,7 @@ In order; each is small unless marked.
 
 1. Still untested with real data: editing a candidate before approving (the `edits` field), and a
    candidate dropped at filing. Check the log when either happens.
-2. Builder stage A (large): `/dream build` and the worker that prepares a change in a worktree.
+2. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree.
 
 Watch, no action yet:
 
