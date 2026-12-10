@@ -120,6 +120,9 @@ Left:
 
 ### Who and when
 
+The first slice is designed in [builder-design.md](builder-design.md); where it differs from this
+section, the design wins.
+
 - A third worker, the builder, separate from the dream worker; the dream worker stays read-only.
 - `/dream-build` lists the open ideas and asks which one to build, like `/dream-ideas`; with no
   operator, the idle trigger picks the next owned idea itself. One idea per run, with a time and
@@ -181,7 +184,14 @@ In order; each is small unless marked.
 
 1. Still untested with real data: editing a candidate before approving (the `edits` field), and a
    candidate dropped at filing. Check the log when either happens.
-2. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree.
+2. Settings move to `settings.json`, with `/dream settings` as an alias (small; the builder's
+   prerequisite).
+3. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree.
+   Design in [builder-design.md](builder-design.md).
+4. First builds on this machine: `builder.bash` on with `git-root-protection` in
+   `builder.extensions`; a `builder.checks` entry for dotfiles (`node --test
+   tag-pi/pi/agent/extensions/tests/`), whose coverage grows build by build. Build
+   `rule1-no-stash-red-green-copies` first, then `work-report-verify-source-claims`.
 
 Watch, no action yet:
 
