@@ -173,11 +173,17 @@ function filingSection(events: OutcomeEvent[]): string[] {
 }
 
 const CLOSED_BY = { user: "by the user", agent: "by a session" };
+/** The worker's ideas/ copy keeps the full reason. */
+const MAX_IDEA_REASON = 120;
+
+function shortReason(reason: string): string {
+	return reason.length > MAX_IDEA_REASON ? `${reason.slice(0, MAX_IDEA_REASON - 1)}…` : reason;
+}
 
 function ideasSection(events: OutcomeEvent[]): string[] {
 	const ideas = events.filter((e) => e.source === "ideas");
 	if (ideas.length === 0) return [];
-	const line = (e: OutcomeEvent) => `- ${e.outcome}${e.by ? ` ${CLOSED_BY[e.by]}` : ""}: ${e.subject}${e.reason ? ` (${e.reason})` : ""}`;
+	const line = (e: OutcomeEvent) => `- ${e.outcome}${e.by ? ` ${CLOSED_BY[e.by]}` : ""}: ${e.subject}${e.reason ? ` (${shortReason(e.reason)})` : ""}`;
 	return ["## Ideas acted on", "", ...ideas.map(line), ""];
 }
 
