@@ -91,7 +91,7 @@ export async function runIdeas(ctx: ExtensionContext, memoryRoot: string, today:
 			if (!reason) continue;
 		}
 		const status = action === DONE ? "done" : "dropped";
-		if (!(await closeIdea({ memoryRoot, host, today }, entry, status, reason))) {
+		if (!(await closeIdea({ memoryRoot, host, today }, entry, { status, by: "user", reason }))) {
 			ctx.ui.notify(`pi-dream: ${entry.rel} changed elsewhere; showing the ideas again.`, "warning");
 			continue;
 		}
@@ -105,8 +105,14 @@ export interface IdeaStore {
 	today: string;
 }
 
+interface IdeaClose {
+	status: "done" | "dropped";
+	by: "user" | "agent";
+	reason?: string;
+}
+
 /** Marks an idea done or dropped and logs the outcome; false, with nothing written, when the file changed since it was read. */
-export async function closeIdea(store: IdeaStore, entry: IdeaEntry, status: "done" | "dropped", reason?: string): Promise<boolean> {
+export async function closeIdea(store: IdeaStore, entry: IdeaEntry, { status, by, reason }: IdeaClose): Promise<boolean> {
 	const now = await readFile(join(store.memoryRoot, entry.rel), "utf8").catch(() => undefined);
 	if (now !== entry.text) return false;
 	const file: IdeaFile = { ...entry.file, status, updated: store.today, ...(reason ? { reason } : {}) };
@@ -119,6 +125,7 @@ export async function closeIdea(store: IdeaStore, entry: IdeaEntry, status: "don
 		action: "idea",
 		subject: basename(entry.rel, ".md"),
 		...(reason ? { reason } : {}),
+		by,
 	});
 	return true;
 }
@@ -144,6 +151,6 @@ export async function finishIdea(store: IdeaStore, ref: string, summary: string)
 	if (parsed.file.status !== "open") throw new Error(`${rel} is already ${parsed.file.status}`);
 	const line = summary.trim().split("\n")[0]?.trim();
 	if (!line) throw new Error("say in one line what changed");
-	if (!(await closeIdea(store, { rel, text, file: parsed.file }, "done", line))) throw new Error(`${rel} changed while it was being marked; try again`);
+	if (!(await closeIdea(store, { rel, text, file: parsed.file }, { status: "done", by: "agent", reason: line }))) throw new Error(`${rel} changed while it was being marked; try again`);
 	return `pi-dream: ${rel} marked done.`;
 }

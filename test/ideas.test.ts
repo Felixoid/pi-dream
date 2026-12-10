@@ -151,8 +151,8 @@ test("/dream ideas puts a work prompt in the editor, and marks ideas done or dro
 	assert.equal(dropped.file.status, "dropped");
 	assert.equal(dropped.file.reason, "solved upstream");
 	assert.deepEqual(t.read("outcomes/mc-fel.jsonl").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown), [
-		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "local" },
-		{ date: "2026-12-03", source: "ideas", outcome: "dropped", kind: "idea", action: "idea", subject: "upstream", reason: "solved upstream" },
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "local", by: "user" },
+		{ date: "2026-12-03", source: "ideas", outcome: "dropped", kind: "idea", action: "idea", subject: "upstream", reason: "solved upstream", by: "user" },
 	]);
 	const none = await t.command("dream", "ideas", []);
 	assert.match(messages(none), /no open ideas/);
@@ -199,9 +199,9 @@ test("dream_idea_done marks an open idea done with the summary and logs it, by p
 	assert.ok(a.ok);
 	assert.deepEqual({ status: a.file.status, updated: a.file.updated, reason: a.file.reason }, { status: "done", updated: "2026-12-03", reason: "Rule a reworded in AGENTS.md" });
 	assert.deepEqual(t.read("outcomes/mc-fel.jsonl").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown), [
-		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-a", reason: "Rule a reworded in AGENTS.md" },
-		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-b", reason: "covered by the Rule a change" },
-		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-c", reason: "Rule c reworded" },
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-a", reason: "Rule a reworded in AGENTS.md", by: "agent" },
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-b", reason: "covered by the Rule a change", by: "agent" },
+		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-c", reason: "Rule c reworded", by: "agent" },
 	]);
 });
 

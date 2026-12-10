@@ -59,7 +59,7 @@ keeps showing up.
 
 Review, filing and `/dream ideas` append one line per decision to `outcomes/<host>.jsonl`: approved
 (and what you changed first), rejected with the reason, skipped, dropped at filing, done or dropped
-ideas, and the friction groups the worker chose not to turn into ideas. Each dream gets a short
+ideas (with `by`: `user` from `/dream ideas`, `agent` from `dream_idea_done`), and the friction groups the worker chose not to turn into ideas. Each dream gets a short
 summary of the last 200 events, so it can learn what you reject and why. The summary shows reasons,
 not an acceptance rate.
 

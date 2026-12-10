@@ -19,6 +19,8 @@ export interface OutcomeEvent {
 	reason?: string;
 	/** What the user changed before approving. */
 	edits?: string[];
+	/** Who closed an idea: the user in /dream ideas, or an agent through dream_idea_done. */
+	by?: "user" | "agent";
 }
 
 export const REJECT_REASONS = ["too niche", "belongs to a project", "outdated", "duplicate", "wrong"];
@@ -170,10 +172,12 @@ function filingSection(events: OutcomeEvent[]): string[] {
 	return [...lines, ""];
 }
 
+const CLOSED_BY = { user: "by the user", agent: "by a session" };
+
 function ideasSection(events: OutcomeEvent[]): string[] {
 	const ideas = events.filter((e) => e.source === "ideas");
 	if (ideas.length === 0) return [];
-	const line = (e: OutcomeEvent) => `- ${e.outcome}: ${e.subject}${e.reason ? ` (${e.reason})` : ""}`;
+	const line = (e: OutcomeEvent) => `- ${e.outcome}${e.by ? ` ${CLOSED_BY[e.by]}` : ""}: ${e.subject}${e.reason ? ` (${e.reason})` : ""}`;
 	return ["## Ideas acted on", "", ...ideas.map(line), ""];
 }
 
