@@ -13,8 +13,12 @@ export const IDEA_TARGETS = ["agents-rule", "skill", "prompt-template", "extensi
 export type IdeaTarget = (typeof IDEA_TARGETS)[number];
 export const IDEA_CHANGES = ["new", "revise", "retire"] as const;
 export type IdeaChange = (typeof IDEA_CHANGES)[number];
-export const IDEA_STATUSES = ["open", "done", "dropped"] as const;
+export const IDEA_STATUSES = ["open", "built", "done", "dropped"] as const;
 export type IdeaStatus = (typeof IDEA_STATUSES)[number];
+export const BUILD_KINDS = ["worktree", "copy"] as const;
+export type BuildKind = (typeof BUILD_KINDS)[number];
+export const BUILD_CHECKS = ["passed", "failed", "none"] as const;
+export type BuildCheck = (typeof BUILD_CHECKS)[number];
 
 /** A proposed change to the user's tooling; pi-dream never applies it, the user or a later session does. */
 export interface Idea {
@@ -38,6 +42,23 @@ export interface IdeaFile {
 	updated?: string;
 	/** Why it was dropped, or what changed when it was done. */
 	reason?: string;
+	/** Where `/dream-build` left its change; kept once the idea is done. */
+	build?: IdeaBuild;
+}
+
+export interface IdeaBuild {
+	kind: BuildKind;
+	/** The build folder, with summary.md and the logs. */
+	folder: string;
+	checkout: string;
+	/** For a worktree: the repository, the build branch and the commit it started from. */
+	repo?: string;
+	branch?: string;
+	base?: string;
+	check: BuildCheck;
+	/** Committed on the build branch, or for a copy applied to the live files. */
+	landed: boolean;
+	date: string;
 }
 
 export interface Note {
@@ -377,6 +398,37 @@ function ideaFields(idea: Idea): Record<string, unknown> {
 	return data;
 }
 
+const WORKTREE_KEYS = ["repo", "branch", "base"] as const;
+
+function parseBuild(value: unknown): IdeaBuild | string {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return "build: expected a mapping";
+	const data = value as Record<string, unknown>;
+	const kind = asString(data.kind);
+	if (!BUILD_KINDS.includes(kind as BuildKind)) return `build.kind: expected one of ${BUILD_KINDS.join(", ")}`;
+	const check = asString(data.check);
+	if (!BUILD_CHECKS.includes(check as BuildCheck)) return `build.check: expected one of ${BUILD_CHECKS.join(", ")}`;
+	const landed = asString(data.landed);
+	if (landed !== "true" && landed !== "false") return "build.landed: expected true or false";
+	const required = ["folder", "checkout", "date", ...(kind === "worktree" ? WORKTREE_KEYS : [])];
+	const missing = required.find((key) => !asString(data[key]));
+	if (missing) return `build.${missing}: required for a ${kind} build`;
+	const folder = asString(data.folder) ?? "";
+	const checkout = asString(data.checkout) ?? "";
+	const date = asString(data.date) ?? "";
+	const build: IdeaBuild = { kind: kind as BuildKind, folder, checkout, check: check as BuildCheck, landed: landed === "true", date };
+	for (const key of WORKTREE_KEYS) {
+		const text = asString(data[key]);
+		if (text) build[key] = text;
+	}
+	return build;
+}
+
+function buildFields(build: IdeaBuild): Record<string, unknown> {
+	const data: Record<string, unknown> = { kind: build.kind, folder: build.folder, checkout: build.checkout };
+	for (const key of WORKTREE_KEYS) if (build[key]) data[key] = build[key];
+	return { ...data, check: build.check, landed: String(build.landed), date: build.date };
+}
+
 export function parseIdeaFile(text: string): Parsed<"file", IdeaFile> {
 	const split = splitFrontmatter(text);
 	if ("error" in split) return { ok: false, error: split.error };
@@ -392,6 +444,12 @@ export function parseIdeaFile(text: string): Parsed<"file", IdeaFile> {
 		const value = asString(data[key]);
 		if (value) file[key] = value;
 	}
+	if (data.build !== undefined) {
+		const build = parseBuild(data.build);
+		if (typeof build === "string") return { ok: false, error: build };
+		file.build = build;
+	}
+	if (file.status === "built" && !file.build) return { ok: false, error: "build: required for a built idea" };
 	return { ok: true, file };
 }
 
@@ -399,6 +457,7 @@ export function serializeIdeaFile(file: IdeaFile): string {
 	const data: Record<string, unknown> = { status: file.status, ...ideaFields(file.idea) };
 	if (file.seen.length > 0) data.seen = file.seen;
 	for (const key of ["created", "updated", "reason"] as const) if (file[key]) data[key] = file[key];
+	if (file.build) data.build = buildFields(file.build);
 	return `---\n${stringifyYaml(data, { lineWidth: 0 }).trimEnd()}\n---\n${file.idea.body}`;
 }
 

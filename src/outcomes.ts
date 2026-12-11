@@ -2,8 +2,8 @@ import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Candidate, type Idea, type Note, pathKind } from "./format.ts";
 
-export type OutcomeSource = "review" | "filing" | "ideas" | "run";
-export type OutcomeResult = "approved" | "rejected" | "skipped" | "dropped" | "seen-again" | "done";
+export type OutcomeSource = "review" | "filing" | "ideas" | "build" | "run";
+export type OutcomeResult = "approved" | "rejected" | "skipped" | "dropped" | "seen-again" | "done" | "discarded";
 
 /** One line of `outcomes/<host>.jsonl`. */
 export interface OutcomeEvent {
@@ -181,9 +181,9 @@ function shortReason(reason: string): string {
 }
 
 function ideasSection(events: OutcomeEvent[]): string[] {
-	const ideas = events.filter((e) => e.source === "ideas");
+	const ideas = events.filter((e) => e.source === "ideas" || e.source === "build");
 	if (ideas.length === 0) return [];
-	const line = (e: OutcomeEvent) => `- ${e.outcome}${e.by ? ` ${CLOSED_BY[e.by]}` : ""}: ${e.subject}${e.reason ? ` (${shortReason(e.reason)})` : ""}`;
+	const line = (e: OutcomeEvent) => `- ${e.source === "build" ? "build " : ""}${e.outcome}${e.by ? ` ${CLOSED_BY[e.by]}` : ""}: ${e.subject}${e.reason ? ` (${shortReason(e.reason)})` : ""}`;
 	return ["## Ideas acted on", "", ...ideas.map(line), ""];
 }
 

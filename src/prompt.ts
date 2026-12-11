@@ -112,7 +112,8 @@ ${transcriptList(input.transcripts)}
 - notes/: every approved note, as notes/core/, notes/situational/ and notes/project/.
 - candidates/<host>/: proposals from every host that wait for review.
 - rejected/: proposals the user turned down, each with the reason.
-- ideas/: tooling ideas the user approved, each open, done or dropped (with the reason).
+- ideas/: tooling ideas the user approved, each open, built (a change waits for the user), done or
+  dropped (with the reason).
 ${context}
 
 ${EVIDENCE_ONLY}

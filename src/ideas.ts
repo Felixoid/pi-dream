@@ -1,9 +1,9 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { writeAtomic } from "./files.ts";
-import { type IdeaFile, parseIdeaFile, serializeIdeaFile } from "./format.ts";
+import { type IdeaBuild, type IdeaFile, parseIdeaFile, serializeIdeaFile } from "./format.ts";
 import { appendOutcome } from "./outcomes.ts";
 import { searchableSelect } from "./pick.ts";
 import { ideaTitle } from "./review.ts";
@@ -61,48 +61,122 @@ export function workPrompt(entry: IdeaEntry, memoryRoot: string, related: readon
 const WORK = "Work on it (puts a prompt in the editor)";
 const DONE = "Mark as done";
 const DROP = "Drop it";
+const DISCARD = "Discard the build (the idea goes back to open)";
 const BACK = "Back";
 
-/** Lists the open ideas; picking one offers to work on it, mark it done, or drop it with a reason. */
+/** What a built idea's dialog shows: where the change is and the builder's summary. */
+function buildReport(build: IdeaBuild): string {
+	const landed = build.kind === "worktree" ? (build.landed ? "committed" : "not committed") : build.landed ? "applied" : "not applied";
+	const summary = readFileSafe(join(build.folder, "summary.md"));
+	return [
+		`Built in a ${build.kind} on ${build.date}, check ${build.check}, ${landed}.`,
+		`Checkout: ${build.checkout}`,
+		...(build.branch ? [`Branch: ${build.branch} from ${build.base ?? "?"}`] : []),
+		"",
+		summary === undefined ? `No summary in ${build.folder}.` : summary.trimEnd(),
+	].join("\n");
+}
+
+function readFileSafe(path: string): string | undefined {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
+function shellQuote(text: string): string {
+	return /^[\w@%+=:,./~-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/** pi-dream runs none of these: the branch may hold work the user wants. A worktree the user made with --in is theirs to keep. */
+function cleanupCommands(build: IdeaBuild): string[] {
+	const commands: string[] = [];
+	if (build.kind === "worktree" && build.repo && isInsideFolder(build.folder, build.checkout)) {
+		commands.push(`git -C ${shellQuote(build.repo)} worktree remove ${shellQuote(build.checkout)}`);
+		if (build.branch) commands.push(`git -C ${shellQuote(build.repo)} branch -D ${shellQuote(build.branch)}`);
+	}
+	commands.push(`rm -rf ${shellQuote(build.folder)}`);
+	return commands;
+}
+
+function isInsideFolder(folder: string, path: string): boolean {
+	const rel = relative(folder, path);
+	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/** Lists the open and built ideas. An open one can be worked on, marked done or dropped; a built one marked done or its build discarded. */
 export async function runIdeas(ctx: ExtensionContext, memoryRoot: string, today: string, host: string): Promise<void> {
 	for (;;) {
 		const { ideas, warnings } = await listIdeas(memoryRoot);
 		if (warnings.length > 0) ctx.ui.notify(["pi-dream:", ...warnings].join("\n"), "warning");
 		const open = ideas.filter((i) => i.file.status === "open");
-		if (open.length === 0) {
-			ctx.ui.notify("pi-dream: no open ideas; approved tooling ideas from /dream-review land here.");
+		const shown = ideas.filter((i) => i.file.status === "open" || i.file.status === "built");
+		if (shown.length === 0) {
+			ctx.ui.notify("pi-dream: no open or built ideas; approved tooling ideas from /dream-review land here.");
 			return;
 		}
-		const labels = open.map((i) => `${ideaTitle(i.file.idea)} (${i.rel})`);
-		const picked = await searchableSelect(ctx, `Open tooling ideas (${open.length})`, labels);
+		const labels = shown.map((i) => `${ideaTitle(i.file.idea)} (${i.rel}${i.file.status === "built" ? ", built" : ""})`);
+		const picked = await searchableSelect(ctx, `Tooling ideas (${shown.length})`, labels);
 		if (picked === undefined) return;
-		const entry = open[labels.indexOf(picked)];
+		const entry = shown[labels.indexOf(picked)];
 		if (!entry) continue;
-		const action = await ctx.ui.select(`${ideaTitle(entry.file.idea)}\n\n${entry.file.idea.body.trimEnd()}`, [WORK, DONE, DROP, BACK]);
-		if (action === undefined || action === BACK) continue;
-		if (action === WORK) {
-			ctx.ui.setEditorText(workPrompt(entry, memoryRoot, relatedIdeas(entry, open)));
-			ctx.ui.notify("pi-dream: the idea is in the editor; send it to start.");
-			return;
-		}
-		let reason: string | undefined;
-		if (action === DROP) {
-			reason = (await ctx.ui.input("Why drop this idea? (one line)"))?.trim();
-			if (!reason) continue;
-		}
-		const status = action === DONE ? "done" : "dropped";
-		if (!(await closeIdea({ memoryRoot, host, today }, entry, { status, by: "user", reason }))) {
-			ctx.ui.notify(`pi-dream: ${entry.rel} changed elsewhere; showing the ideas again.`, "warning");
-			continue;
-		}
-		ctx.ui.notify(`pi-dream: ${entry.rel} marked ${status}.`);
+		const store = { memoryRoot, host, today };
+		if (entry.file.build && entry.file.status === "built") await builtIdea(ctx, store, entry, entry.file.build);
+		else if ((await openIdea(ctx, store, entry, relatedIdeas(entry, open))) === "in editor") return;
 	}
+}
+
+const CHANGED_ELSEWHERE = (rel: string) => `pi-dream: ${rel} changed elsewhere; showing the ideas again.`;
+
+async function openIdea(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry, related: readonly IdeaEntry[]): Promise<"in editor" | undefined> {
+	const action = await ctx.ui.select(`${ideaTitle(entry.file.idea)}\n\n${entry.file.idea.body.trimEnd()}`, [WORK, DONE, DROP, BACK]);
+	if (action === undefined || action === BACK) return undefined;
+	if (action === WORK) {
+		ctx.ui.setEditorText(workPrompt(entry, store.memoryRoot, related));
+		ctx.ui.notify("pi-dream: the idea is in the editor; send it to start.");
+		return "in editor";
+	}
+	let reason: string | undefined;
+	if (action === DROP) {
+		reason = (await ctx.ui.input("Why drop this idea? (one line)"))?.trim();
+		if (!reason) return undefined;
+	}
+	const status = action === DONE ? "done" : "dropped";
+	if (await closeIdea(store, entry, { status, by: "user", reason })) ctx.ui.notify(`pi-dream: ${entry.rel} marked ${status}.`);
+	else ctx.ui.notify(CHANGED_ELSEWHERE(entry.rel), "warning");
+	return undefined;
+}
+
+async function builtIdea(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry, build: IdeaBuild): Promise<void> {
+	const action = await ctx.ui.select(`${ideaTitle(entry.file.idea)}\n\n${buildReport(build)}`, [DONE, DISCARD, BACK]);
+	if (action === undefined || action === BACK) return;
+	if (action === DONE) {
+		if (await closeIdea(store, entry, { status: "done", by: "user" })) ctx.ui.notify(`pi-dream: ${entry.rel} marked done.`);
+		else ctx.ui.notify(CHANGED_ELSEWHERE(entry.rel), "warning");
+		return;
+	}
+	const reason = (await ctx.ui.input("Why discard this build? (one line)"))?.trim();
+	if (!reason) return;
+	if (!(await discardBuild(store, entry, reason))) {
+		ctx.ui.notify(CHANGED_ELSEWHERE(entry.rel), "warning");
+		return;
+	}
+	ctx.ui.notify([`pi-dream: ${entry.rel} is open again. The build is still there; to remove it:`, ...cleanupCommands(build).map((c) => `  ${c}`)].join("\n"));
 }
 
 export interface IdeaStore {
 	memoryRoot: string;
 	host: string;
 	today: string;
+}
+
+/** Writes the idea unless its file changed since it was read; false, with nothing written, when it did. */
+async function rewriteIdea(store: IdeaStore, entry: IdeaEntry, file: IdeaFile): Promise<boolean> {
+	const now = await readFile(join(store.memoryRoot, entry.rel), "utf8").catch(() => undefined);
+	if (now !== entry.text) return false;
+	await writeAtomic(join(store.memoryRoot, entry.rel), serializeIdeaFile(file));
+	return true;
 }
 
 interface IdeaClose {
@@ -113,10 +187,8 @@ interface IdeaClose {
 
 /** Marks an idea done or dropped and logs the outcome; false, with nothing written, when the file changed since it was read. */
 export async function closeIdea(store: IdeaStore, entry: IdeaEntry, { status, by, reason }: IdeaClose): Promise<boolean> {
-	const now = await readFile(join(store.memoryRoot, entry.rel), "utf8").catch(() => undefined);
-	if (now !== entry.text) return false;
 	const file: IdeaFile = { ...entry.file, status, updated: store.today, ...(reason ? { reason } : {}) };
-	await writeAtomic(join(store.memoryRoot, entry.rel), serializeIdeaFile(file));
+	if (!(await rewriteIdea(store, entry, file))) return false;
 	await appendOutcome(store.memoryRoot, store.host, {
 		date: store.today,
 		source: "ideas",
@@ -126,6 +198,23 @@ export async function closeIdea(store: IdeaStore, entry: IdeaEntry, { status, by
 		subject: basename(entry.rel, ".md"),
 		...(reason ? { reason } : {}),
 		by,
+	});
+	return true;
+}
+
+/** Sends a built idea back to open with the reason; the build folder, worktree and branch stay where they are. */
+async function discardBuild(store: IdeaStore, entry: IdeaEntry, reason: string): Promise<boolean> {
+	const file: IdeaFile = { ...entry.file, status: "open", updated: store.today, reason };
+	delete file.build;
+	if (!(await rewriteIdea(store, entry, file))) return false;
+	await appendOutcome(store.memoryRoot, store.host, {
+		date: store.today,
+		source: "build",
+		outcome: "discarded",
+		kind: "idea",
+		action: "idea",
+		subject: basename(entry.rel, ".md"),
+		reason,
 	});
 	return true;
 }
@@ -148,7 +237,7 @@ export async function finishIdea(store: IdeaStore, ref: string, summary: string)
 	if (text === undefined) throw new Error(`${rel} does not exist`);
 	const parsed = parseIdeaFile(text);
 	if (!parsed.ok) throw new Error(`${rel} is not a valid idea: ${parsed.error}`);
-	if (parsed.file.status !== "open") throw new Error(`${rel} is already ${parsed.file.status}`);
+	if (parsed.file.status !== "open" && parsed.file.status !== "built") throw new Error(`${rel} is already ${parsed.file.status}`);
 	const line = summary.trim().split("\n")[0]?.trim();
 	if (!line) throw new Error("say in one line what changed");
 	if (!(await closeIdea(store, { rel, text, file: parsed.file }, { status: "done", by: "agent", reason: line }))) throw new Error(`${rel} changed while it was being marked; try again`);

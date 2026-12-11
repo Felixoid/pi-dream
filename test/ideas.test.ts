@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
-import { type Candidate, type Idea, parseCandidate, parseIdeaFile, serializeCandidate, serializeIdeaFile } from "../src/format.ts";
+import { type Candidate, type Idea, type IdeaBuild, parseCandidate, parseIdeaFile, serializeCandidate, serializeIdeaFile } from "../src/format.ts";
 import { localPackageRoots, toolingInventory } from "../src/tooling.ts";
 import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
@@ -36,6 +36,48 @@ test("an idea file round-trips with its status, seen lines and drop reason", () 
 	assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
 	assert.deepEqual(parsed.file, file);
 	assert.ok(!parseIdeaFile(serializeIdeaFile(file).replace("status: dropped", "status: maybe")).ok);
+});
+
+function worktreeBuild(root: string): IdeaBuild {
+	return {
+		kind: "worktree",
+		folder: `${root}/builds/b-1`,
+		checkout: `${root}/builds/b-1/checkout`,
+		repo: `${root}/repo`,
+		branch: "dream/batch-checkpoints",
+		base: "0123abc",
+		check: "passed",
+		landed: false,
+		date: "2026-12-03",
+	};
+}
+
+test("a built idea round-trips with its build, and a broken build is refused", () => {
+	const file = { status: "built" as const, idea: IDEA, seen: [], build: worktreeBuild("/dreams") };
+	const text = serializeIdeaFile(file);
+	const block = [
+		"build:",
+		"  kind: worktree",
+		"  folder: /dreams/builds/b-1",
+		"  checkout: /dreams/builds/b-1/checkout",
+		"  repo: /dreams/repo",
+		"  branch: dream/batch-checkpoints",
+		"  base: 0123abc",
+		"  check: passed",
+		'  landed: "false"',
+		"  date: 2026-12-03",
+		"---",
+	].join("\n");
+	assert.ok(text.includes(block), text);
+	assert.deepEqual(parseIdeaFile(text), { ok: true, file });
+
+	const copy = { status: "built" as const, idea: IDEA, seen: [], build: { kind: "copy" as const, folder: "/dreams/builds/b-2", checkout: "/dreams/builds/b-2/checkout", check: "none" as const, landed: true, date: "2026-12-03" } };
+	assert.deepEqual(parseIdeaFile(serializeIdeaFile(copy)), { ok: true, file: copy });
+
+	assert.deepEqual(parseIdeaFile(serializeIdeaFile({ status: "built", idea: IDEA, seen: [] })), { ok: false, error: "build: required for a built idea" });
+	assert.deepEqual(parseIdeaFile(text.replace("  branch: dream/batch-checkpoints\n", "")), { ok: false, error: "build.branch: required for a worktree build" });
+	assert.deepEqual(parseIdeaFile(text.replace('landed: "false"', "landed: maybe")), { ok: false, error: "build.landed: expected true or false" });
+	assert.deepEqual(parseIdeaFile(text.replace("check: passed", "check: green")), { ok: false, error: "build.check: expected one of passed, failed, none" });
 });
 
 test("the tooling inventory lists skills, templates and extensions with their owners, skipping built-ins", () => {
@@ -155,7 +197,99 @@ test("/dream-ideas puts a work prompt in the editor, and marks ideas done or dro
 		{ date: "2026-12-03", source: "ideas", outcome: "dropped", kind: "idea", action: "idea", subject: "upstream", reason: "solved upstream", by: "user" },
 	]);
 	const none = await t.command("dream-ideas", "", []);
-	assert.match(messages(none), /no open ideas/);
+	assert.match(messages(none), /no open or built ideas/);
+});
+
+const LOCAL_IDEA: Idea = { ...IDEA, upstream: false };
+const DISCARD = "Discard the build (the idea goes back to open)";
+
+function writeSummary(build: IdeaBuild, text: string): void {
+	mkdirSync(build.folder, { recursive: true });
+	writeFileSync(join(build.folder, "summary.md"), text);
+}
+
+test("/dream-ideas shows a built idea's build and summary, and Mark as done keeps the build", async () => {
+	const t = setup();
+	const build = worktreeBuild(t.root);
+	writeSummary(build, "Batched the checkpoints.\n\nCommit: Batch checkpoints\n");
+	t.write("ideas/built.md", serializeIdeaFile({ status: "built", idea: LOCAL_IDEA, seen: [], build }));
+	t.write("ideas/open.md", serializeIdeaFile({ status: "open", idea: { ...LOCAL_IDEA, name: "my-skill" }, seen: [] }));
+	await t.command("dream-ideas", "", [
+		(d) => {
+			assert.deepEqual(d.method === "select" ? d.options : [], ["revise skill pwk-executing-tasks (ideas/built.md, built)", "revise skill my-skill (ideas/open.md)"]);
+			return choose("revise skill pwk-executing-tasks")(d);
+		},
+		(d) => {
+			assert.equal(
+				selectTitle(d),
+				[
+					"revise skill pwk-executing-tasks",
+					"",
+					"Built in a worktree on 2026-12-03, check passed, not committed.",
+					`Checkout: ${t.root}/builds/b-1/checkout`,
+					"Branch: dream/batch-checkpoints from 0123abc",
+					"",
+					"Batched the checkpoints.",
+					"",
+					"Commit: Batch checkpoints",
+				].join("\n"),
+			);
+			assert.deepEqual(d.method === "select" ? d.options : [], ["Mark as done", DISCARD, "Back"]);
+			return choose("Mark as done")(d);
+		},
+		() => undefined,
+	]);
+	assert.deepEqual(parseIdeaFile(t.read("ideas/built.md")), { ok: true, file: { status: "done", idea: LOCAL_IDEA, seen: [], updated: "2026-12-03", build } });
+	assert.deepEqual(JSON.parse(t.read("outcomes/mc-fel.jsonl")), { date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "built", by: "user" });
+});
+
+test("discarding a build sends the idea back to open with the reason and shows the cleanup commands, running none", async () => {
+	const t = setup();
+	const build = worktreeBuild(t.root);
+	writeSummary(build, "Batched the checkpoints.\n");
+	t.write("ideas/built.md", serializeIdeaFile({ status: "built", idea: LOCAL_IDEA, seen: [], build }));
+	const s = await t.command("dream-ideas", "", [
+		choose("revise skill pwk-executing-tasks"),
+		choose(DISCARD),
+		(d) => (assert.equal(d.method, "input"), "rewrote the whole skill"),
+		() => undefined,
+	]);
+	assert.deepEqual(parseIdeaFile(t.read("ideas/built.md")), { ok: true, file: { status: "open", idea: LOCAL_IDEA, seen: [], updated: "2026-12-03", reason: "rewrote the whole skill" } });
+	assert.deepEqual(JSON.parse(t.read("outcomes/mc-fel.jsonl")), { date: "2026-12-03", source: "build", outcome: "discarded", kind: "idea", action: "idea", subject: "built", reason: "rewrote the whole skill" });
+	assert.ok(
+		messages(s).includes(
+			[
+				"pi-dream: ideas/built.md is open again. The build is still there; to remove it:",
+				`  git -C ${t.root}/repo worktree remove ${t.root}/builds/b-1/checkout`,
+				`  git -C ${t.root}/repo branch -D dream/batch-checkpoints`,
+				`  rm -rf ${t.root}/builds/b-1`,
+			].join("\n"),
+		),
+		messages(s),
+	);
+	assert.ok(existsSync(join(build.folder, "summary.md")));
+});
+
+test("a copy, or a checkout the user made with --in, only gets the build folder in its cleanup commands", async () => {
+	const t = setup();
+	const copy: IdeaBuild = { kind: "copy", folder: `${t.root}/builds/b-2`, checkout: `${t.root}/builds/b-2/checkout`, check: "failed", landed: false, date: "2026-12-03" };
+	const own: IdeaBuild = { ...worktreeBuild(t.root), folder: `${t.root}/builds/b-3`, checkout: `${t.root}/my checkout` };
+	t.write("ideas/copy.md", serializeIdeaFile({ status: "built", idea: { ...LOCAL_IDEA, name: "copied" }, seen: [], build: copy }));
+	t.write("ideas/own.md", serializeIdeaFile({ status: "built", idea: { ...LOCAL_IDEA, name: "own" }, seen: [], build: own }));
+	const s = await t.command("dream-ideas", "", [
+		choose("revise skill copied"),
+		(d) => {
+			assert.match(selectTitle(d), /^revise skill copied\n\nBuilt in a copy on 2026-12-03, check failed, not applied\.\nCheckout: \S+\/builds\/b-2\/checkout\n\nNo summary in \S+\/builds\/b-2\.$/);
+			return choose(DISCARD)(d);
+		},
+		() => "too big",
+		choose("revise skill own"),
+		choose(DISCARD),
+		() => "wrong branch",
+		() => undefined,
+	]);
+	assert.ok(messages(s).includes(`pi-dream: ideas/copy.md is open again. The build is still there; to remove it:\n  rm -rf ${t.root}/builds/b-2\n`), messages(s));
+	assert.ok(messages(s).endsWith(`pi-dream: ideas/own.md is open again. The build is still there; to remove it:\n  rm -rf ${t.root}/builds/b-3`), messages(s));
 });
 
 test("a local idea's work prompt asks for a plan first, then for dream_idea_done with the file", async () => {
@@ -203,6 +337,14 @@ test("dream_idea_done marks an open idea done with the summary and logs it, by p
 		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-b", reason: "covered by the Rule a change", by: "agent" },
 		{ date: "2026-12-03", source: "ideas", outcome: "done", kind: "idea", action: "idea", subject: "rule-c", reason: "Rule c reworded", by: "agent" },
 	]);
+});
+
+test("dream_idea_done also closes a built idea, keeping its build", async () => {
+	const t = setup();
+	const build = worktreeBuild(t.root);
+	t.write("ideas/built.md", serializeIdeaFile({ status: "built", idea: LOCAL_IDEA, seen: [], build }));
+	await t.tool({ idea: "built", summary: "merged the dream branch" });
+	assert.deepEqual(parseIdeaFile(t.read("ideas/built.md")), { ok: true, file: { status: "done", idea: LOCAL_IDEA, seen: [], updated: "2026-12-03", reason: "merged the dream branch", build } });
 });
 
 test("dream_idea_done refuses a closed, missing, outside or invalid idea and an empty summary, writing nothing", async () => {
