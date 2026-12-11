@@ -6,6 +6,7 @@ import {
 	type Candidate,
 	formatEvidence,
 	type Idea,
+	ideaTitle,
 	type IdeaFile,
 	type Note,
 	notePath,
@@ -22,6 +23,7 @@ import {
 	mergeSeen,
 	validNotePath,
 } from "./format.ts";
+import { closeIdea, type IdeaEntry, type IdeaStore, rewriteIdea } from "./ideas.ts";
 import { appendOutcome, candidateKind, ideaEdits, noteEdits, type OutcomeResult, REJECT_REASONS } from "./outcomes.ts";
 
 export interface Pending {
@@ -164,6 +166,12 @@ export function lineDiff(before: string, after: string): string {
 	return out.join("\n");
 }
 
+/** What a candidate rests on: transcript evidence, or for a tidy one the memory files it cites. */
+function grounds(c: Candidate): string[] {
+	if (c.origin === "tidy") return ["Basis (tidy, from the memory itself):", ...(c.basis ?? []).map((path) => `- ${path}`)];
+	return ["Evidence:", ...c.evidence.map((e) => `- ${formatEvidence(e)}`)];
+}
+
 function describe(p: Pending, index: number, total: number, state: Assessment, result: Note | undefined): string {
 	const c = p.candidate;
 	const head = [`Review ${index} of ${total}: ${p.rel}`];
@@ -171,8 +179,10 @@ function describe(p: Pending, index: number, total: number, state: Assessment, r
 	for (const path of state.gone) marks.push(`[gone: ${path} no longer exists]`);
 	for (const path of state.stale) marks.push(`[STALE: ${path} changed since the dream read it]`);
 	if (state.conflict) marks.push(`[conflict: ${c.target} already exists]`);
-	head.push(`${c.action} ${c.target ?? ""} ${marks.join(" ")}`.trim());
-	head.push(`Rationale: ${c.rationale}`, "Evidence:", ...c.evidence.map((e) => `- ${formatEvidence(e)}`), "");
+	const moved = c.action === "revise" && result && c.target ? notePath(result, basename(c.target, ".md")) : undefined;
+	const move = moved && moved !== c.target ? ` (moves to ${moved}; the old note is retired)` : "";
+	head.push(`${c.action} ${c.target ?? ""}${move} ${marks.join(" ")}`.trim());
+	head.push(`Rationale: ${c.rationale}`, ...grounds(c), "");
 	const current = c.target ? state.currents.get(c.target) : undefined;
 	if (c.action === "merge" && result) {
 		head.push("Merged note:", serializeNote(result).trimEnd(), "", "Sources:");
@@ -188,11 +198,7 @@ function describe(p: Pending, index: number, total: number, state: Assessment, r
 	return head.join("\n");
 }
 
-/** One line naming an idea's change, target and name, as menus show it. */
-export function ideaTitle(idea: Idea): string {
-	const where = idea.projects?.length ? ` in ${idea.projects.join(", ")}` : "";
-	return `${idea.change} ${idea.target} ${idea.name}${idea.upstream ? " (upstream)" : ""}${where}`;
-}
+export { ideaTitle };
 
 function describeIdea(p: Pending, idea: Idea, index: number, total: number): string {
 	const c = p.candidate;
@@ -200,11 +206,65 @@ function describeIdea(p: Pending, idea: Idea, index: number, total: number): str
 		`Review ${index} of ${total}: ${p.rel}`,
 		`Idea: ${ideaTitle(idea)}`,
 		`Rationale: ${c.rationale}`,
-		"Evidence:",
-		...c.evidence.map((e) => `- ${formatEvidence(e)}`),
+		...grounds(c),
 		"",
 		idea.body.trimEnd(),
 	].join("\n");
+}
+
+/** The open idea files an idea-revise or idea-close touches, as they are now. */
+interface IdeaFiles {
+	current?: IdeaEntry;
+	absorbed: IdeaEntry[];
+	/** Missing, invalid or no longer open. */
+	gone: string[];
+	stale: string[];
+	shown: Map<string, string | undefined>;
+}
+
+async function assessIdeas(memoryRoot: string, c: Candidate): Promise<IdeaFiles> {
+	const files: IdeaFiles = { absorbed: [], gone: [], stale: [], shown: new Map() };
+	const wanted = [{ path: c.file!, sha256: c.fileSha256 }, ...(c.absorbs ?? [])];
+	for (const { path, sha256: expected } of wanted) {
+		const text = await readFile(join(memoryRoot, path), "utf8").catch(() => undefined);
+		files.shown.set(path, text === undefined ? undefined : sha256(text));
+		const parsed = text === undefined ? undefined : parseIdeaFile(text);
+		if (!parsed?.ok || parsed.file.status !== "open") {
+			files.gone.push(path);
+			continue;
+		}
+		if (expected && expected !== sha256(text!)) files.stale.push(path);
+		const entry: IdeaEntry = { rel: path, text: text!, file: parsed.file };
+		if (path === c.file) files.current = entry;
+		else files.absorbed.push(entry);
+	}
+	return files;
+}
+
+const ideaLines = (idea: Idea) => `${ideaTitle(idea)}\n\n${idea.body.trimEnd()}`;
+
+/** A blocked one can only be rejected or skipped; only a revise has an idea to edit. */
+function ideaFileOptions(c: Candidate, blocked: boolean): string[] {
+	if (blocked) return ["Reject", "Skip"];
+	return c.action === "idea-revise" ? ["Approve", "Edit", "Reject", "Skip"] : ["Approve", "Reject", "Skip"];
+}
+
+function describeIdeaFile(p: Pending, files: IdeaFiles, revised: Idea | undefined, index: number, total: number): string {
+	const c = p.candidate;
+	const marks = [...files.gone.map((path) => `[gone: ${path} is missing or no longer open]`), ...files.stale.map((path) => `[STALE: ${path} changed since the dream read it]`)];
+	const head = [`Review ${index} of ${total}: ${p.rel}`, `${c.action} ${c.file} ${marks.join(" ")}`.trim(), `Rationale: ${c.rationale}`, ...grounds(c), ""];
+	if (c.action === "idea-close") {
+		head.push(`Closes ${c.file} as ${c.close}, with the rationale as the reason:`);
+		if (files.current) head.push(ideaLines(files.current.file.idea));
+		return head.join("\n");
+	}
+	if (files.current && revised) head.push(`Diff against ${c.file}:`, lineDiff(ideaLines(files.current.file.idea), ideaLines(revised)));
+	else if (revised) head.push("Revised idea:", ideaLines(revised));
+	if (files.absorbed.length > 0) {
+		head.push("", `Absorbs, each closed as merged into ${c.file}:`);
+		for (const a of files.absorbed) head.push(`- ${a.rel}: ${ideaTitle(a.file.idea)}`, ...a.file.idea.body.trimEnd().split("\n").map((l) => `    ${l}`));
+	}
+	return head.join("\n");
 }
 
 function slugOf(rel: string): string {
@@ -254,7 +314,7 @@ class Review {
 	}
 
 	/** True when every file the candidate touches is still as the user saw it in the menu. */
-	private async unchangedSince(state: Assessment): Promise<boolean> {
+	private async unchangedSince(state: { shown: Map<string, string | undefined> }): Promise<boolean> {
 		const changed: string[] = [];
 		for (const [path, hash] of state.shown) {
 			const now = await readFile(this.path(path), "utf8").catch(() => undefined);
@@ -293,13 +353,87 @@ class Review {
 		return "skipped";
 	}
 
-	private async confirmStale(state: Assessment): Promise<boolean> {
+	private async confirmStale(state: { stale: string[] }): Promise<boolean> {
 		if (state.stale.length === 0) return true;
 		return this.r.ctx.ui.confirm("Approve a stale candidate?", `${state.stale.join(", ")} changed since the dream read it. Approve anyway?`);
 	}
 
+	private get store(): IdeaStore {
+		return { memoryRoot: this.r.memoryRoot, host: this.r.host, today: this.r.today };
+	}
+
+	/** The seen lines an approved idea starts with: its evidence's, or for a tidy one those of the ideas in its basis. */
+	private async ideaSeen(c: Candidate): Promise<string[]> {
+		if (c.origin !== "tidy") return evidenceSeen(c);
+		const seen: string[][] = [];
+		for (const path of c.basis ?? []) {
+			const parsed = parseIdeaFile((await readFile(this.path(path), "utf8").catch(() => "")) || "");
+			if (parsed.ok) seen.push(parsed.file.seen);
+		}
+		return mergeSeen(...seen);
+	}
+
+	/** idea-revise rewrites an open idea and closes the ideas it absorbs; idea-close closes one. */
+	private async oneIdeaFile(p: Pending, index: number, total: number): Promise<Outcome> {
+		const c = p.candidate;
+		let revised = c.idea;
+		for (;;) {
+			const files = await assessIdeas(this.r.memoryRoot, c);
+			const choice = await this.r.ctx.ui.select(describeIdeaFile(p, files, revised, index, total), ideaFileOptions(c, files.gone.length > 0));
+			if (choice === undefined) return "stop";
+			if (choice === "Skip") return this.skip(p);
+			if (choice === "Reject") {
+				const rejected = await this.reject(p);
+				if (rejected === "back") continue;
+				return rejected;
+			}
+			if (choice === "Edit" && revised) {
+				const text = await this.r.ctx.ui.editor("Edit the revised idea, then save to approve", serializeIdeaFile({ status: "open", idea: revised, seen: [] }));
+				if (text === undefined) continue;
+				const parsed = parseIdeaFile(text);
+				if (!parsed.ok) {
+					this.notify(`pi-dream: the edited idea is invalid (${parsed.error}); nothing written.`, "error");
+					continue;
+				}
+				revised = parsed.file.idea;
+			}
+			if (!(await this.confirmStale(files))) continue;
+			if (!(await this.stillPending(p))) return "elsewhere";
+			if (!(await this.unchangedSince(files)) || !files.current) continue;
+			const applied = c.action === "idea-revise" ? await this.reviseIdea(files.current, files.absorbed, revised!) : await this.closeOne(files.current, c);
+			if (!applied) {
+				this.notify(`pi-dream: ${c.file} changed while you were reviewing; showing the candidate again.`, "warning");
+				continue;
+			}
+			await this.removeCandidate(p);
+			await this.record(p, "approved", c.idea && revised ? { edits: ideaEdits(c.idea, revised) } : {});
+			return "approved";
+		}
+	}
+
+	private async reviseIdea(current: IdeaEntry, absorbed: IdeaEntry[], idea: Idea): Promise<boolean> {
+		const seen = mergeSeen(current.file.seen, ...absorbed.map((a) => a.file.seen));
+		const file: IdeaFile = { ...current.file, idea, seen, updated: this.r.today };
+		if (!(await rewriteIdea(this.store, current, file))) return false;
+		const closed: string[] = [];
+		for (const entry of absorbed) {
+			if (await closeIdea(this.store, entry, { status: "dropped", by: "user", reason: `merged into ${current.rel}` })) closed.push(entry.rel);
+			else this.notify(`pi-dream: ${entry.rel} changed meanwhile and stays open.`, "warning");
+		}
+		this.notify(`pi-dream: revised ${current.rel}${closed.length > 0 ? `; closed ${closed.join(", ")} as merged into it` : ""}.`);
+		return true;
+	}
+
+	private async closeOne(current: IdeaEntry, c: Candidate): Promise<boolean> {
+		const status = c.close ?? "dropped";
+		if (!(await closeIdea(this.store, current, { status, by: "user", reason: c.rationale }))) return false;
+		this.notify(`pi-dream: ${current.rel} marked ${status}.`);
+		return true;
+	}
+
 	async one(p: Pending, index: number, total: number): Promise<Outcome> {
 		const c = p.candidate;
+		if (c.action === "idea-revise" || c.action === "idea-close") return this.oneIdeaFile(p, index, total);
 		if (c.idea) return this.oneIdea(p, c.idea, index, total);
 		for (;;) {
 			const state = await assess(this.r.memoryRoot, c);
@@ -363,7 +497,7 @@ class Review {
 				idea = parsed.file.idea;
 			}
 			if (!(await this.stillPending(p))) return "elsewhere";
-			const file: IdeaFile = { status: "open", idea, seen: evidenceSeen(p.candidate), created: this.r.today, updated: this.r.today };
+			const file: IdeaFile = { status: "open", idea, seen: await this.ideaSeen(p.candidate), created: this.r.today, updated: this.r.today };
 			const name = await writeUnique(this.path("ideas"), slugOf(p.rel), serializeIdeaFile(file));
 			this.notify(`pi-dream: wrote ideas/${name}; act on it with /dream-ideas.`);
 			await this.removeCandidate(p);
@@ -414,6 +548,21 @@ class Review {
 		return "done";
 	}
 
+	/** A revise that changes the note's kind: writes the new path, which must be free, and retires the old note. */
+	private async move(from: string, to: string, text: string, state: Assessment): Promise<Applied> {
+		try {
+			await mkdir(dirname(this.path(to)), { recursive: true });
+			await writeFile(this.path(to), text, { flag: "wx" });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			return this.refuse(`${to} exists already`);
+		}
+		const current = state.currents.get(from)?.note;
+		if (current) await writeAtomic(this.path(from), serializeNote({ ...current, status: "retired", updated: this.r.today }));
+		this.notify(`pi-dream: moved ${from} to ${to}; the old note is retired.`);
+		return "done";
+	}
+
 	/** Creates (new) or replaces (every other action) the note at the candidate's target; merge also retires its other sources. */
 	private async applyToTarget(p: Pending, edited: Edited | undefined): Promise<Applied> {
 		const c = p.candidate;
@@ -421,8 +570,12 @@ class Review {
 		const state = await assess(this.r.memoryRoot, c);
 		const note = edited?.note ?? resultNote(c, state.currents, this.r.today);
 		if (!note) return this.refuse(`${target} is not a valid note`);
-		if (notePath(note, basename(target, ".md")) !== target) return this.refuse(`the note's kind does not match ${target}`);
 		const text = edited?.text ?? serializeNote(note);
+		const destination = notePath(note, basename(target, ".md"));
+		if (destination !== target) {
+			if (c.action !== "revise") return this.refuse(`the note's kind does not match ${target}`);
+			return this.move(target, destination, text, state);
+		}
 		if (c.action === "new") {
 			try {
 				await mkdir(dirname(this.path(target)), { recursive: true });

@@ -14,11 +14,14 @@ export interface ModelChoice {
 }
 
 const SUBCOMMANDS: Completion[] = [
+	{ value: "tidy", label: "tidy", description: "revisit the notes and ideas themselves" },
 	{ value: "cancel", label: "cancel", description: "stop the running dream" },
 	{ value: "config", label: "config", description: "change pi-dream settings" },
 	{ value: "settings", label: "settings", description: "same as config" },
 ];
 const FLAGS = ["--model", "--thinking", "--keep-digests"];
+/** A tidy reads no transcripts, so it keeps no digests. */
+const TIDY_FLAGS = ["--model", "--thinking"];
 
 /** Suggestions for `/dream <args>`: subcommands, flags, then models or thinking levels after their flag. */
 export function dreamCompletions(text: string, models: readonly ModelChoice[], workerModels?: ReadonlySet<string>): Completion[] | null {
@@ -28,7 +31,8 @@ export function dreamCompletions(text: string, models: readonly ModelChoice[], w
 	const done = head.trim().split(/\s+/).filter(Boolean);
 	const previous = done.at(-1);
 	let items: Completion[];
-	if (SUBCOMMANDS.some((s) => s.value === done[0])) return null;
+	const tidy = done[0] === "tidy";
+	if (!tidy && SUBCOMMANDS.some((s) => s.value === done[0])) return null;
 	if (previous === "--model") {
 		const needle = current.toLowerCase();
 		items = models
@@ -42,7 +46,7 @@ export function dreamCompletions(text: string, models: readonly ModelChoice[], w
 	} else if (previous === "--thinking") {
 		items = THINKING_LEVELS.filter((l) => l.startsWith(current)).map((l) => ({ value: `${head}${l} `, label: l }));
 	} else {
-		const flags = FLAGS.filter((f) => !done.includes(f) && f.startsWith(current)).map((f) => ({ value: `${head}${f} `, label: f }));
+		const flags = (tidy ? TIDY_FLAGS : FLAGS).filter((f) => !done.includes(f) && f.startsWith(current)).map((f) => ({ value: `${head}${f} `, label: f }));
 		items = done.length === 0 ? [...SUBCOMMANDS.filter((s) => s.value.startsWith(current)), ...flags] : flags;
 	}
 	return items.length > 0 ? items : null;

@@ -88,6 +88,32 @@ a dream's own proposal for the builder below. What is missing:
   approved by the user.
 - Improves the dream without code changes.
 
+### 4. Tidy: revisit the memory itself (built 2026-12-11)
+
+Built as [tidy-design.md](tidy-design.md) describes; the sketch below is what it started from.
+Where they differ, the design doc holds: a split is a revise plus a new note (or an idea-revise
+plus a new idea), and review events keep `source: "review"` with the actions `idea-revise` and
+`idea-close`. Not tried on the real memory yet.
+
+A dream revisits a note only when a lesson from its new sessions matches it (`src/prompt.ts`:
+"If a lesson matches an existing note, propose support, revise, merge or retire"), and never
+looks at ideas except to avoid proposing one twice. By 2026-12-11 the review log held 40 `new`, 9
+`revise` and no `merge` or `retire`, and 7 open ideas for pi-lens alone, likely overlapping.
+
+- `/dream tidy`: a worker over the memory only, without transcripts: every note, every open
+  idea, `rejected/`, the outcome summary and the tooling list.
+- For notes it proposes merge, retire and revise as today, plus split (one note into two) and a
+  move to another kind (core, situational, project), which revise refuses now.
+- For ideas it proposes merge (one idea absorbs others, which close as duplicates of it), split,
+  revise, and close as settled or outdated with the reason.
+- Evidence is the notes and ideas themselves: paths with their hashes, as merge sources are
+  checked now, and their `seen` lines. Filing rejects a candidate that cites a file it changed.
+- Candidates go through `/dream-review` like any other; outcome events get `source: "tidy"`.
+- Manual first. Later the dream can suggest it, for example once the memory gained ten notes or
+  ideas since the last tidy.
+- Open: what a split does with the `seen` lines (both halves keep them, probably), and whether an
+  idea merge needs its own review screen showing the absorbed ideas.
+
 ## Closing the loop: the builder
 
 ### Ownership comes first
@@ -192,6 +218,9 @@ In order; each is small unless marked.
    `builder.checks` entry for dotfiles (`node --test tag-pi/pi/agent/extensions/tests/`), whose
    coverage grows build by build. Build `rule1-no-stash-red-green-copies` first, then
    `work-report-verify-source-claims`.
+
+4. Tidy: built (layer 4 above). Run `/dream tidy` on the real memory and review what it proposes;
+   the 7 open pi-lens ideas are the obvious first test.
 
 Watch, no action yet:
 

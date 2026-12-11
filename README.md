@@ -27,7 +27,12 @@ pi install npm:@felixoid/pi-dream
   The model is the flag, else `model` in the settings, else the session's model; the thinking level
   is the flag, else `thinking` in the settings, else pi's default. Arguments, including your models,
   are suggested as you type; an argument `/dream` does not know is refused, and nothing starts.
-- `/dream cancel`: stop a running dream. Nothing is filed and the sessions stay new.
+- `/dream tidy [--model provider/model] [--thinking level]`: revisit the memory itself, without
+  sessions. One worker reads every note, every idea, `rejected/` and the outcomes, and proposes
+  merges, splits, retirements and notes moved to another kind, and for open ideas merges, splits,
+  rewrites and closings. Each proposal names the files it rests on and goes to `/dream-review`; no
+  session counts as dreamed.
+- `/dream cancel`: stop a running dream or tidy. Nothing is filed and the sessions stay new.
 - `/dream config` (or `/dream settings`): change the settings below in a menu; each value picker starts with "Reset to
   default", and nothing is written until you choose Save. The menu and the model and extension
   lists filter as you type and page with PgUp and PgDn.
@@ -111,6 +116,23 @@ uncommitted edits to the target, which the build does not see.
 pi-dream never pushes or posts; the builder does only what `builder.git` and `builder.gh` allow. A
 package in `builder.extensions` that pi has not installed goes into a cache in the dream dir, so
 pi's own settings never change; the dialog says when the cache has updates.
+
+## Tidying the memory
+
+A dream revisits a note only when a lesson from its new sessions matches it, so duplicates and
+outdated notes pile up, and so do overlapping ideas. `/dream tidy` looks at the memory as a whole.
+Its proposals say `origin: tidy` and list their `basis`: the notes, ideas and rejected proposals
+they rest on, which filing checks against the run's copy of the memory.
+
+- Notes: `merge`, `retire` and `revise` as a dream proposes them. A revise may change the note's
+  kind; it is then written at the new kind's path and the old note is retired. A split is a revise
+  that keeps one part plus a new note for the other.
+- Ideas: `idea-revise` rewrites an open idea and can absorb other open ideas, which close as
+  dropped, "merged into" it; `idea-close` closes an open idea as done or dropped with the reason.
+  A split is an idea-revise plus a new idea. Built, done and dropped ideas are left alone.
+
+Review shows the basis instead of transcript evidence, a diff of a revised idea and the ideas it
+absorbs. A tidy takes the dream lock, so it never runs together with a dream.
 
 ## Outcomes
 

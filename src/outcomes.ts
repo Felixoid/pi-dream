@@ -38,7 +38,7 @@ export async function appendOutcome(memoryRoot: string, host: string, event: Out
 }
 
 export function candidateKind(c: Candidate): string {
-	if (c.idea) return "idea";
+	if (c.idea || c.action === "idea-close") return "idea";
 	return c.note?.kind ?? (c.target ? pathKind(c.target) : "core");
 }
 

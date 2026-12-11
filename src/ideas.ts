@@ -3,11 +3,10 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { writeAtomic } from "./files.ts";
-import { type IdeaBuild, type IdeaFile, parseIdeaFile, serializeIdeaFile } from "./format.ts";
+import { type IdeaBuild, type IdeaFile, ideaTitle, parseIdeaFile, serializeIdeaFile } from "./format.ts";
 import { applyCopy, restoreCopy } from "./copy.ts";
 import { appendOutcome } from "./outcomes.ts";
 import { searchableSelect } from "./pick.ts";
-import { ideaTitle } from "./review.ts";
 
 export interface IdeaEntry {
 	/** Relative to the memory root. */

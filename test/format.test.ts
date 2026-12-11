@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_SEEN, mergeSeen, normalizeRemote, parseCandidate, parseNote, readNotes, serializeCandidate, serializeNote } from "../src/format.ts";
+import { MAX_SEEN, mergeSeen, normalizeRemote, parseCandidate, parseNote, readNotes, serializeCandidate, serializeNote, serializeRejected } from "../src/format.ts";
 import { tempRoot } from "./helpers.ts";
 
 const NOTE = `---
@@ -260,4 +260,81 @@ test("seen lines merge without duplicates, in date order, keeping only the newes
 	assert.deepEqual(mergeSeen([day(3), day(1)], [day(2), day(3)]), [day(1), day(2), day(3)]);
 	const many = Array.from({ length: 14 }, (_, i) => day(i + 1));
 	assert.deepEqual(mergeSeen(many.slice(7), many.slice(0, 7)), many.slice(4));
+});
+
+const SHA = "a".repeat(64);
+
+test("a tidy idea-revise names its idea file, the ideas it absorbs and its basis, and round-trips", () => {
+	const text = [
+		"---",
+		"action: idea-revise",
+		"file: ideas/pi-lens-read-widening.md",
+		"absorbs:",
+		"  - ideas/pi-lens-hash-context.md",
+		"target: extension",
+		"name: pi-lens",
+		"change: revise",
+		'upstream: "true"',
+		"origin: tidy",
+		"basis:",
+		"  - ideas/pi-lens-read-widening.md",
+		"  - ideas/pi-lens-hash-context.md",
+		"rationale: Both ask pi-lens to stop widening reads.",
+		"---",
+		"## Problem",
+		"Reads widen.",
+		"",
+	].join("\n");
+	const parsed = parseCandidate(text);
+	assert.ok(parsed.ok, parsed.ok ? "" : parsed.error);
+	assert.deepEqual(parsed.candidate, {
+		action: "idea-revise",
+		file: "ideas/pi-lens-read-widening.md",
+		absorbs: [{ path: "ideas/pi-lens-hash-context.md" }],
+		origin: "tidy",
+		basis: ["ideas/pi-lens-read-widening.md", "ideas/pi-lens-hash-context.md"],
+		evidence: [],
+		rationale: "Both ask pi-lens to stop widening reads.",
+		idea: { target: "extension", name: "pi-lens", change: "revise", upstream: true, body: "## Problem\nReads widen.\n" },
+	});
+	const filled = { ...parsed.candidate, fileSha256: SHA, absorbs: [{ path: "ideas/pi-lens-hash-context.md", sha256: SHA }] };
+	assert.deepEqual(parseCandidate(serializeCandidate(filled)), { ok: true, candidate: filled });
+	assert.doesNotMatch(serializeCandidate(filled), /evidence/);
+});
+
+test("a tidy idea-close says how the idea closes; a tidy merge needs no evidence", () => {
+	const close = parseCandidate("---\naction: idea-close\nfile: ideas/old.md\nclose: done\norigin: tidy\nbasis:\n  - ideas/old.md\n  - ideas/newer.md\nrationale: The newer idea's change already covers it.\n---\n");
+	assert.ok(close.ok, close.ok ? "" : close.error);
+	assert.deepEqual(close.candidate, { action: "idea-close", file: "ideas/old.md", close: "done", origin: "tidy", basis: ["ideas/old.md", "ideas/newer.md"], evidence: [], rationale: "The newer idea's change already covers it." });
+	assert.deepEqual(parseCandidate(serializeCandidate(close.candidate)), close);
+	const merge = parseCandidate(`---\naction: merge\nsources:\n  - notes/core/a.md\n  - notes/core/b.md\norigin: tidy\nbasis:\n  - notes/core/a.md\n  - notes/core/b.md\nrationale: Same lesson.\n---\n${NOTE.replace("kind: project\nproject: github.com/clickhouse/clickhouse\nwhen: touching RWLock code\n", "kind: core\n")}`);
+	assert.ok(merge.ok, merge.ok ? "" : merge.error);
+	assert.deepEqual(merge.candidate.evidence, []);
+	assert.equal(merge.candidate.target, "notes/core/a.md");
+});
+
+test("invalid tidy and idea-file candidates are rejected with the field named", () => {
+	const head = (lines: string[]) => `---\n${lines.join("\n")}\nrationale: R.\n---\n`;
+	const cases: Array<[string[], RegExp]> = [
+		[["action: retire", "target: notes/core/a.md", "origin: tidy"], /basis: a tidy candidate names the notes, ideas or rejected proposals it rests on/],
+		[["action: retire", "target: notes/core/a.md", "origin: tidy", "basis:", "  - ../secrets.md"], /basis: \.\.\/secrets\.md is not a note, idea or rejected path/],
+		[["action: retire", "target: notes/core/a.md", "origin: dream", "basis:", "  - notes/core/a.md"], /origin: expected tidy or nothing/],
+		[["action: retire", "target: notes/core/a.md"], /evidence: at least one line is required/],
+		[["action: idea-close", "file: ideas/a.md", "origin: tidy", "basis:", "  - ideas/a.md"], /close: expected one of done, dropped/],
+		[["action: idea-close", "file: notes/core/a.md", "close: done", "origin: tidy", "basis:", "  - ideas/a.md"], /file: idea-close needs the idea's path under ideas\//],
+		[["action: idea-revise", "file: ideas/a.md", "absorbs:", "  - ideas/a.md", "origin: tidy", "basis:", "  - ideas/a.md"], /absorbs: ideas\/a\.md is listed twice/],
+	];
+	for (const [lines, error] of cases) {
+		const parsed = parseCandidate(head(lines));
+		assert.ok(!parsed.ok && error.test(parsed.error), `${lines.join(" ")}: ${parsed.ok ? "parsed" : parsed.error}`);
+	}
+});
+
+test("a rejected tidy candidate keeps its idea file, what it absorbs, how it closes and its basis", () => {
+	const close = parseCandidate("---\naction: idea-close\nfile: ideas/old.md\nclose: dropped\norigin: tidy\nbasis:\n  - ideas/old.md\nrationale: Outdated.\n---\n");
+	assert.ok(close.ok);
+	assert.equal(
+		serializeRejected(close.candidate, { from: "mc-fel", rejected: "2026-12-11", reason: "wrong" }),
+		"---\naction: idea-close\nfile: ideas/old.md\nclose: dropped\norigin: tidy\nbasis:\n  - ideas/old.md\nfrom: mc-fel\nrejected: 2026-12-11\nreason: wrong\n---\nRationale: Outdated.\n",
+	);
 });

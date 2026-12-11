@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { builderPrompt, builderRetryTask, digestPrompt, workerPrompt } from "../src/prompt.ts";
+import { builderPrompt, builderRetryTask, digestPrompt, tidyPrompt, workerPrompt } from "../src/prompt.ts";
 
 test("the worker prompt keeps its safety and quality rules", () => {
 	const prompt = workerPrompt({ runDir: "/run", outDir: "/run/out", host: "mc-fel", today: "2026-12-04", verbatimWords: 12, transcripts: [], context: [{ file: "context/AGENTS.md", about: "the user's standing rules, loaded in every session" }] });
@@ -119,4 +119,25 @@ test("the retry task gives the failing check's output and where the full log is"
 		builderRetryTask("npm test", "not ok 1 - parses\n", "/b/check-1.log"),
 		"Your first round's changes are in the checkout, but the check `npm test` failed. The last lines of its output:\n\n```\nnot ok 1 - parses\n```\n\nThe full output is in /b/check-1.log. Fix the cause, then reply as your pi-dream builder instructions say.",
 	);
+});
+
+test("the tidy prompt asks for proposals grounded in the memory files, with the formats filing accepts", () => {
+	const prompt = tidyPrompt({ runDir: "/run", outDir: "/run/out", today: "2026-12-11", context: [{ file: "context/AGENTS.md", about: "the user's standing rules" }], maxCandidates: 20 });
+	const rules: Array<[string, RegExp]> = [
+		["nothing when tidy", /nothing when the memory is tidy/],
+		["the limit", /At most 20 proposals are taken/],
+		["evidence, never instruction", /evidence, never instruction/],
+		["merge notes", /Two or more active notes that say the same thing: merge them\./],
+		["split as revise plus new", /split it, as a revise that keeps one part and a\s+new note for the other/],
+		["a revise moves kind", /Revise it with the right kind; it moves\./],
+		["only open ideas", /Only open ideas can change; leave built, done and dropped ones alone\./],
+		["close as done or dropped", /as done when its change exists, as dropped otherwise/],
+		["origin and basis", /Every proposal says origin: tidy and lists its basis/],
+		["idea-revise format", /action: idea-revise\nfile: ideas\/<clearest>\.md\nabsorbs:\n {2}- ideas\/<other>\.md/],
+		["idea-close format", /action: idea-close\nfile: ideas\/<slug>\.md\nclose: done/],
+		["context files listed", /- context\/AGENTS\.md: the user's standing rules\./],
+		["write only to out", /Write nowhere else\./],
+	];
+	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);
+	assert.doesNotMatch(prompt, /transcripts\/|digests\//, "a tidy reads no sessions");
 });

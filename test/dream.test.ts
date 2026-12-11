@@ -448,12 +448,14 @@ test("an argument /dream does not know is refused before anything runs, so a typ
 		["--model a/b extra", "extra"],
 		["--model", "--model"],
 		["config now", "now"],
+		["tidy --keep-digests", "--keep-digests"],
+		["tidy now", "now"],
 	];
 	for (const [args, unknown] of cases) {
 		const t = setup({ plan: {} });
 		await t.start();
 		await t.run(args, []);
-		assert.ok(t.messages().includes(`/dream does not understand "${unknown}"; it takes --model provider/model, --thinking level, --keep-digests, cancel, config or settings.`), args);
+		assert.ok(t.messages().includes(`/dream does not understand "${unknown}"; it takes --model provider/model, --thinking level, --keep-digests, tidy, cancel, config or settings.`), args);
 		assert.deepEqual(t.session.dialogs, [], args);
 		assert.deepEqual(t.runDirs(), [], args);
 	}
@@ -673,5 +675,60 @@ test("idle: a session changed within minIdleMinutes waits, and the preview says 
 	await t.run("", []);
 	assert.equal(t.session.dialogs.length, 1, "no second confirmation while the only new session is active");
 	assert.match(t.messages(), /no idle sessions to dream over; 1 active session \(changed in the last 30 minutes\) wait until idle\./);
+	assert.deepEqual(t.runDirs(), []);
+});
+
+const ACTIVE_CORE = (text: string) => `---\nkind: core\nstatus: active\nseen:\n  - mc-fel 2026-12-01 s-1\nupdated: 2026-12-01\n---\n${text}\n`;
+
+test("/dream tidy runs one worker over the memory alone and files its proposals; no session counts as dreamed", async () => {
+	const merge = [
+		"---",
+		"action: merge",
+		"sources:",
+		"  - notes/core/check-evidence.md",
+		"  - notes/core/verify-claims.md",
+		"origin: tidy",
+		"basis:",
+		"  - notes/core/check-evidence.md",
+		"  - notes/core/verify-claims.md",
+		"rationale: Both say to verify a claim before stating it.",
+		"---",
+		"---",
+		"kind: core",
+		"status: active",
+		"---",
+		"Verify a claim before stating it.",
+		"",
+	].join("\n");
+	const t = setup({ plan: { files: { "merge-claims.md": merge }, reply: "1 proposal" } });
+	t.note("notes/core/check-evidence.md", ACTIVE_CORE("Check the evidence before claiming."));
+	t.note("notes/core/verify-claims.md", ACTIVE_CORE("Verify a claim before stating it."));
+	t.note("notes/core/old.md", ACTIVE_CORE("Old.").replace("status: active", "status: retired"));
+	await t.start();
+	await t.run("tidy", [
+		(d) => {
+			assert.equal(d.method === "confirm" ? d.title : "", "Tidy the memory?");
+			assert.match(d.method === "confirm" ? d.message : "", /^One worker reads 2 active notes and 0 open ideas, with rejected\/ and the outcomes/);
+			return true;
+		},
+	]);
+	assert.deepEqual(t.candidates(), ["2026-12-02-merge-claims.md"]);
+	assert.match(t.messages(), /pi-dream: the tidy filed 1 proposal in candidates\/mc-fel\/; review with \/dream-review\./);
+	const [runDir] = t.runDirs();
+	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { prompt: string; transcripts: string[]; runDir: string[] };
+	assert.match(invocation.prompt, /^# You are the tidy worker of pi-dream/);
+	assert.deepEqual(invocation.transcripts, []);
+	assert.ok(invocation.runDir.includes("notes") && invocation.runDir.includes("ideas"), invocation.runDir.join(", "));
+	assert.ok(!existsSync(join(runDir!, "notes")), "the memory copies are scrubbed once the tidy ends");
+	assert.ok(!existsSync(join(t.agentDir, "dreams", "state.json")), "a tidy marks no session dreamed");
+	assert.equal(JSON.parse(readFileSync(join(runDir!, "run.json"), "utf8")).kind, "tidy");
+});
+
+test("/dream tidy with nothing to tidy says so and starts no worker", async () => {
+	const t = setup({ plan: {} });
+	await t.start();
+	await t.run("tidy", []);
+	assert.match(t.messages(), /pi-dream: the memory has no active notes or open ideas to tidy\./);
+	assert.deepEqual(t.session.dialogs, []);
 	assert.deepEqual(t.runDirs(), []);
 });

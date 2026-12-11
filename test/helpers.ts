@@ -291,9 +291,11 @@ ${FAKE_PRELUDE}const run = process.env.PI_DREAM_RUN;
 const out = process.env.PI_DREAM_OUT;
 const contextDir = join(run, "context");
 const context = Object.fromEntries((fakeExists(contextDir) ? readdirSync(contextDir) : []).map((n) => [n, readFileSync(join(contextDir, n), "utf8")]));
-writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts: readdirSync(join(run, "transcripts")).sort(), context }));
+// A tidy run has no transcripts.
+const transcripts = fakeExists(join(run, "transcripts")) ? readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md")).sort() : [];
+const prompt = readFileSync(process.argv[process.argv.indexOf("--append-system-prompt") + 1], "utf8");
+writeFileSync(join(run, "fake-invocation.json"), JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), out, runDir: readdirSync(run).sort(), transcripts, context, prompt }));
 const plan = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8"));
-const transcripts = readdirSync(join(run, "transcripts")).filter((n) => n.endsWith(".md")).sort();
 const text = transcripts.map((n) => readFileSync(join(run, "transcripts", n), "utf8")).join("\\n");
 const marker = text.match(/^### (\\S+) (\\S+) user$/m) ?? [];
 for (const [name, content] of Object.entries(plan.files ?? {})) {
