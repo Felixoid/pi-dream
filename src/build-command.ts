@@ -142,8 +142,10 @@ export interface PreviewInput {
 /** The confirm dialog's text: what the build will do, and with what. */
 export function buildPreview(p: PreviewInput): string {
 	const finish = p.builder.finish === "commit" ? "commit after a passing check" : "leave the change for your review";
+	const change = changeLine(p.buildable.entry.file.idea.body);
 	return [
 		`${ideaTitle(p.buildable.entry.file.idea)} (${p.buildable.entry.rel})`,
+		...(change ? [`Change: ${change}`] : []),
 		"",
 		`Target: ${p.buildable.target.path}`,
 		...(p.warning ? [`Note: ${p.warning}`] : []),
@@ -157,6 +159,40 @@ export function buildPreview(p: PreviewInput): string {
 		...(p.related > 0 ? [`Related open ideas: ${p.related}; the builder sees them too`] : []),
 		...(p.updates?.length ? [`Builder extension updates available: ${p.updates.join(", ")}; /dream-build update installs them`] : []),
 	].join("\n");
+}
+
+const CHANGE_LINE = 200;
+
+/** The first line under the idea's "## Change" heading, cut to fit the dialog; undefined without one. */
+export function changeLine(body: string): string | undefined {
+	const lines = body.split("\n");
+	const heading = lines.findIndex((l) => /^#{1,6}\s*Change\s*$/i.test(l.trim()));
+	if (heading < 0) return undefined;
+	const first = lines.slice(heading + 1).find((l) => l.trim() !== "");
+	if (!first || /^#{1,6}\s/.test(first.trim())) return undefined;
+	const line = first.trim();
+	return line.length > CHANGE_LINE ? `${line.slice(0, CHANGE_LINE - 1)}…` : line;
+}
+
+/** The idea as the builder gets it, for the read-only viewer: its body, then the related ideas. */
+function ideaText(entry: IdeaEntry, related: readonly IdeaEntry[]): string {
+	const others = related.length ? ["", "Related open ideas, which the builder sees too:", ...related.map((r) => `- ${ideaTitle(r.file.idea)} (${r.rel})`)] : [];
+	return [entry.file.idea.body.trimEnd(), ...others].join("\n");
+}
+
+const BUILD_IT = "Build it";
+const SHOW_IDEA = "Show the idea";
+const NOT_NOW = "Cancel";
+
+/** The dialog before a build: build it, read the whole idea first, or cancel. */
+async function confirmBuild(ctx: ExtensionContext, text: string, entry: IdeaEntry, related: readonly IdeaEntry[]): Promise<boolean> {
+	for (;;) {
+		const choice = await ctx.ui.select(`Build this idea?\n\n${text}`, [BUILD_IT, SHOW_IDEA, NOT_NOW]);
+		if (choice === BUILD_IT) return true;
+		if (choice !== SHOW_IDEA) return false;
+		// The editor dialog is the viewer; whatever is typed into it is ignored.
+		await ctx.ui.editor(`Idea: ${ideaTitle(entry.file.idea)} (read only)`, ideaText(entry, related));
+	}
 }
 
 /** What the builder loads that is on disk already: worker extensions, then builder extensions that need no install. */
@@ -350,7 +386,7 @@ async function confirmAndStart(
 		...(updates() ? { updates: updates() } : {}),
 		...(warning ? { warning } : {}),
 	});
-	if (!ctx.hasUI || !(await ctx.ui.confirm("Build this idea?", text))) {
+	if (!ctx.hasUI || !(await confirmBuild(ctx, text, picked.entry, related))) {
 		tell("pi-dream: build not started.");
 		return false;
 	}

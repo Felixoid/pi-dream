@@ -66,8 +66,9 @@ keeps showing up.
 `/dream-build` finds the file an open idea changes, through your skills, templates and
 extensions, and shows what it will do before it starts. A file in a git repository gets a new
 worktree on a branch `dream/<slug>` from HEAD (or `--base`); `--in <dir>` uses a checkout you
-prepared instead. Any other file gets a copy in the build folder: the skill's folder, the
-extension's file or package, or the `AGENTS.md` file.
+prepared instead. A folder outside git whose files are symlinks into a repository, as dotfile
+managers link them one by one, builds in that repository. Any other file gets a copy in the build
+folder: the skill's folder, the extension's file or package, or the `AGENTS.md` file.
 
 The builder is a `pi` worker that runs in the background in that checkout. It never gets your
 `AGENTS.md`: it gets the idea, the repository's own `AGENTS.md` or `CLAUDE.md`, the files in
@@ -100,8 +101,9 @@ calls. When it ends and the session is idle, the build's review opens; otherwise
   and the build folder. A done build stays in `/dream-build` while its folder lasts, with the same
   clean up.
 
-The dialog before a build notes when your checkout has uncommitted edits to the target, which the
-build does not see.
+The dialog before a build shows the first line of the idea's Change and what the build will use;
+Show the idea opens the whole idea and its related ideas. It notes when your checkout has
+uncommitted edits to the target, which the build does not see.
 
 pi-dream never pushes or posts; the builder does only what `builder.git` and `builder.gh` allow. A
 package in `builder.extensions` that pi has not installed goes into a cache in the dream dir, so

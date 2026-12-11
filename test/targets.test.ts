@@ -71,6 +71,42 @@ test("a skill builds its folder, and only in a repository once git tracks it", a
 	});
 });
 
+test("a skill folder whose files are linked one by one into a repository builds in that repository", async () => {
+	const t = setup();
+	const dotfiles = gitRepo(join(t.root, "dotfiles"));
+	const real = file(join(dotfiles, "tag-pi", "skills", "work-report", "SKILL.md"));
+	file(join(dotfiles, "tag-pi", "skills", "work-report", "helper.py"));
+	track(dotfiles, "tag-pi");
+	const listed = join(t.agentDir, "skills", "work-report");
+	mkdirSync(listed, { recursive: true });
+	symlinkSync(real, join(listed, "SKILL.md"));
+	symlinkSync(join(dotfiles, "tag-pi", "skills", "work-report", "helper.py"), join(listed, "helper.py"));
+	const sources = t.sources({ commands: [command("skill:work-report", "skill", topLevel(join(listed, "SKILL.md")))] });
+	assert.deepEqual(await resolveTarget(idea("skill", "work-report"), sources), {
+		ok: true,
+		target: { path: `${t.root}/dotfiles/tag-pi/skills/work-report/SKILL.md`, unit: `${t.root}/dotfiles/tag-pi/skills/work-report`, repo: `${t.root}/dotfiles` },
+	});
+});
+
+test("a linked file whose repository does not track it, or that sits elsewhere there, still builds a copy of the listed folder", async () => {
+	const t = setup();
+	const dotfiles = gitRepo(join(t.root, "dotfiles"));
+	const untracked = file(join(dotfiles, "skills", "work-report", "SKILL.md"));
+	const listed = join(t.agentDir, "skills", "work-report");
+	mkdirSync(listed, { recursive: true });
+	symlinkSync(untracked, join(listed, "SKILL.md"));
+	const sources = t.sources({ commands: [command("skill:work-report", "skill", topLevel(join(listed, "SKILL.md")))] });
+	const copy = { ok: true, target: { path: `${t.root}/dotfiles/skills/work-report/SKILL.md`, unit: `${t.root}/agent/skills/work-report` } };
+	assert.deepEqual(await resolveTarget(idea("skill", "work-report"), sources), copy);
+	const renamed = file(join(dotfiles, "other", "README.md"));
+	track(dotfiles, "other");
+	const listedTwo = join(t.agentDir, "skills", "renamed");
+	mkdirSync(listedTwo, { recursive: true });
+	symlinkSync(renamed, join(listedTwo, "SKILL.md"));
+	const renamedSources = t.sources({ commands: [command("skill:renamed", "skill", topLevel(join(listedTwo, "SKILL.md")))] });
+	assert.deepEqual(await resolveTarget(idea("skill", "renamed"), renamedSources), { ok: true, target: { path: renamed, unit: listedTwo } });
+});
+
 test("a prompt template is found with or without its slash", async () => {
 	const t = setup();
 	const template = file(join(t.agentDir, "prompts", "review.md"));

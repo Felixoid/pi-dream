@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildPreview, parseBuildArgs } from "../src/build-command.ts";
+import { buildPreview, changeLine, parseBuildArgs } from "../src/build-command.ts";
 import { buildCompletions } from "../src/completions.ts";
 import { BUILDER_DEFAULTS, type BuilderConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
@@ -57,6 +57,7 @@ test("the dialog says what the build does: checkout, check, finish, limits, exte
 		text,
 		[
 			"revise skill work-report (ideas/verify-sources.md)",
+			"Change: Verify sources.",
 			"",
 			"Target: /r/skills/work-report/SKILL.md",
 			"Checkout: a new worktree of /r on branch dream/verify-sources from HEAD (abc1234)",
@@ -123,12 +124,15 @@ function setup(settings: Record<string, unknown> = {}) {
 	return { root, agentDir, dreamDir, memoryRoot, repo, skill, base, writeIdea, run, ideasCommand, idea, messages, dream, git };
 }
 
+const BUILD_IT = "Build it";
+
+/** Answers the dialog before a build with Build it, after checking its text. */
 const confirmed =
 	(check: (message: string) => void): Responder =>
 	(d: Dialog) => {
-		assert.equal(d.method, "confirm");
-		check(d.method === "confirm" ? d.message : "");
-		return true;
+		assert.deepEqual(d.method === "select" ? d.options : [], [BUILD_IT, "Show the idea", "Cancel"]);
+		check(d.method === "select" ? d.title : "");
+		return BUILD_IT;
 	};
 
 test("/dream-build <slug> shows the dialog, prunes old builds and builds in the background", async () => {
@@ -152,7 +156,7 @@ test("/dream-build <slug> shows the dialog, prunes old builds and builds in the 
 	assert.equal(file.ok && file.file.build?.branch, "dream/verify-sources");
 	assert.match(t.messages(s), /pi-dream: built ideas\/verify-sources\.md: check none after 1 round, not committed\. \/dream-build verify-sources reviews it\./);
 	assert.deepEqual(readdirSync(join(t.dreamDir, "builds")).length, 1, "the old build was pruned");
-	assert.deepEqual(s.dialogs.map((d) => d.method), ["confirm"], "a busy session gets no review dialog");
+	assert.deepEqual(s.dialogs.map((d) => d.method), ["select"], "a busy session gets no review dialog");
 	assert.ok(!existsSync(join(t.dreamDir, "build.lock")), "the lock is released");
 });
 
@@ -167,7 +171,7 @@ test("the picker lists only buildable ideas; declining the dialog starts nothing
 			assert.equal(d.method === "select" ? d.title : "", "pi-dream builds: 0 to review, 1 of 2 open ideas can be built");
 			return choose("○ build: revise skill work-report")(d);
 		},
-		() => false,
+		() => "Cancel",
 		(d) => (assert.equal(d.method, "select", "declining goes back to the list"), undefined),
 	]);
 	assert.match(t.messages(s), /pi-dream: build not started\./);
@@ -202,7 +206,7 @@ test("a build held by another live process is refused; /dream-build cancel stops
 	assert.match(t.messages(held), new RegExp(`another pi process \\(pid ${process.ppid}\\) is building on this host`));
 	writeFileSync(join(t.dreamDir, "build.lock"), "999999999\n");
 
-	await t.run("verify-sources", [() => true], [{ sleepMs: 10_000 }]);
+	await t.run("verify-sources", [() => BUILD_IT], [{ sleepMs: 10_000 }]);
 	const log = join(t.root, "fake-builder.jsonl");
 	while (!existsSync(log)) await new Promise((r) => setTimeout(r, 20));
 	const again = await t.run("verify-sources", []);
@@ -238,7 +242,7 @@ test("when the session is idle a finished build opens its review: the diff, land
 	const s = await t.run(
 		"verify-sources",
 		[
-			() => true,
+			() => BUILD_IT,
 			(d) => {
 				assert.deepEqual(options(d), [SHOW_DIFF, LAND, ASK, "Mark as done", "Discard the build (the idea goes back to open)", "Back"]);
 				assert.match(d.method === "select" ? d.title : "", /Built in a worktree on 2026-12-04, check none, not committed\./);
@@ -274,7 +278,7 @@ test("Ask for changes runs another builder round with your note and keeps the id
 	const t = setup();
 	t.writeIdea("verify-sources", OWN);
 	const rounds: Round[] = [{ files: { [SKILL_REL]: "new\n" } }, { files: { [SKILL_REL]: "newer\n" } }];
-	await t.run("verify-sources", [() => true], rounds);
+	await t.run("verify-sources", [() => BUILD_IT], rounds);
 	await t.dream.settled();
 	const s = await t.run(
 		"",
@@ -299,14 +303,38 @@ test("Ask for changes runs another builder round with your note and keeps the id
 	assert.match(t.messages(s), /pi-dream: revised ideas\/verify-sources\.md: check none after 1 round, not committed\. \/dream-build verify-sources reviews it\./);
 });
 
+test("Show the idea opens the whole idea and its related ideas read-only, then the dialog comes back", async () => {
+	const t = setup();
+	t.writeIdea("verify-sources", OWN);
+	t.writeIdea("verify-dates", OWN);
+	const s = await t.run("verify-sources", [
+		() => "Show the idea",
+		(d) => {
+			assert.equal(d.method === "editor" ? d.title : "", "Idea: revise skill work-report (read only)");
+			assert.equal(d.method === "editor" ? d.prefill : "", `${BODY.trimEnd()}\n\nRelated open ideas, which the builder sees too:\n- revise skill work-report (ideas/verify-dates.md)`);
+			return "typed text is ignored";
+		},
+		(d) => (assert.match(d.method === "select" ? d.title : "", /^Build this idea\?\n\nrevise skill work-report \(ideas\/verify-sources\.md\)\nChange: Verify sources\./), "Cancel"),
+	]);
+	assert.match(t.messages(s), /pi-dream: build not started\./);
+	assert.ok(!existsSync(join(t.dreamDir, "builds")));
+});
+
+test("the dialog's Change line is the first line under the Change heading, cut to 200 characters", () => {
+	assert.equal(changeLine("## Problem\nP.\n## Change\n\nVerify sources.\nMore.\n"), "Verify sources.");
+	assert.equal(changeLine("## Problem\nP.\n"), undefined);
+	assert.equal(changeLine("## Change\n## Check\nK.\n"), undefined);
+	assert.equal(changeLine(`## Change\n${"x".repeat(300)}\n`), `${"x".repeat(199)}…`);
+});
+
 test("the dialog notes uncommitted edits to the target in your checkout", async () => {
 	const t = setup();
 	t.writeIdea("verify-sources", OWN);
 	writeFileSync(t.skill, "mine\n");
 	await t.run("verify-sources", [
 		(d) => {
-			assert.match(d.method === "confirm" ? d.message : "", /Note: Your checkout has uncommitted changes there; the build starts from HEAD without them, and landing merges the two later\./);
-			return false;
+			assert.match(d.method === "select" ? d.title : "", /Note: Your checkout has uncommitted changes there; the build starts from HEAD without them, and landing merges the two later\./);
+			return "Cancel";
 		},
 	]);
 });
@@ -314,7 +342,7 @@ test("the dialog notes uncommitted edits to the target in your checkout", async 
 test("a done build stays in the list while its folder lasts; Clean up now removes the worktree, branch and folder", async () => {
 	const t = setup();
 	t.writeIdea("verify-sources", OWN);
-	await t.run("verify-sources", [() => true], [{ files: { [SKILL_REL]: "new\n" } }]);
+	await t.run("verify-sources", [() => BUILD_IT], [{ files: { [SKILL_REL]: "new\n" } }]);
 	await t.dream.settled();
 	const built = t.idea("verify-sources");
 	const folder = built.ok ? (built.file.build?.folder ?? "") : "";
@@ -339,7 +367,7 @@ test("a done build stays in the list while its folder lasts; Clean up now remove
 test("/dream-ideas opens the same review for a built idea", async () => {
 	const t = setup();
 	t.writeIdea("verify-sources", OWN);
-	await t.run("verify-sources", [() => true], [{ files: { [SKILL_REL]: "new\n" } }]);
+	await t.run("verify-sources", [() => BUILD_IT], [{ files: { [SKILL_REL]: "new\n" } }]);
 	await t.dream.settled();
 	await t.ideasCommand([
 		() => "revise skill work-report (ideas/verify-sources.md, built)",

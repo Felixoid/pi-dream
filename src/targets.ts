@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { expandHome, rulesFile } from "./config.ts";
 import type { Idea } from "./format.ts";
 import { isInside, realPath } from "./paths.ts";
@@ -129,6 +129,19 @@ async function trackingRepo(unit: string): Promise<string | undefined> {
 	return tracked ? repo : undefined;
 }
 
+/**
+ * The unit around the target's real file, when the listed unit is a plain folder whose files are
+ * symlinks, as dotfile managers link them one by one: the file must sit at the same place in both.
+ */
+function linkedUnit(listed: { path: string; unit: string }): string | undefined {
+	const rel = relative(listed.unit, listed.path);
+	if (!rel || rel.startsWith("..")) return undefined;
+	const real = realPath(listed.path);
+	let unit = real;
+	for (const _ of rel.split(sep)) unit = dirname(unit);
+	return relative(unit, real) === rel ? unit : undefined;
+}
+
 /** Finds the file an idea changes and how to build it: in a worktree of the repository that tracks it, or in a copy. */
 export async function resolveTarget(idea: Idea, sources: TargetSources): Promise<TargetResult> {
 	const located = locate(idea, sources);
@@ -137,5 +150,9 @@ export async function resolveTarget(idea: Idea, sources: TargetSources): Promise
 	const path = realPath(located.path);
 	const unit = realPath(located.unit);
 	const repo = await trackingRepo(unit);
-	return { ok: true, target: { path, unit, ...(repo ? { repo } : {}) } };
+	if (repo) return { ok: true, target: { path, unit, repo } };
+	const linked = linkedUnit(located);
+	const linkedRepo = linked && linked !== unit ? await trackingRepo(linked) : undefined;
+	if (linked && linkedRepo) return { ok: true, target: { path, unit: linked, repo: linkedRepo } };
+	return { ok: true, target: { path, unit } };
 }

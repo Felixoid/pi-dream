@@ -54,7 +54,13 @@ be marked done or discarded. Now:
   leaves the build as it was.
 - Discard offers to remove the build right away (worktree, branch, folder); Clean up now does the
   same for a done build. Pruning still keeps the branch.
-- The dialog before a build notes uncommitted edits to the target in the user's checkout.
+- The dialog before a build notes uncommitted edits to the target in the user's checkout. It is a
+  menu (Build it, Show the idea, Cancel) with the first line of the idea's Change; Show the idea
+  opens the idea and its related ideas read-only and returns to the dialog.
+- A folder outside git whose target file is a symlink into a repository, at the same place in a
+  folder there, builds in that repository. On this machine `~/.pi/agent/skills/work-report/` is a
+  plain folder of per-file symlinks into the dotfiles, so it built a copy; it now resolves to
+  `dotfiles/tag-pi/pi/agent/skills/work-report` (checked with `resolveTarget` on the real path).
 - The builder prompt tells it to skip a part of the idea whose premise does not hold and say why;
   the Rule 1 build invented a "Fixup batching" rule for text the file never had.
 
