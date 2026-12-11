@@ -184,12 +184,11 @@ In order; each is small unless marked.
 
 1. Still untested with real data: editing a candidate before approving (the `edits` field), and a
    candidate dropped at filing. Check the log when either happens.
-2. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree.
-   Design in [builder-design.md](builder-design.md).
-3. First builds on this machine: `builder.bash` on with `git-root-protection` in
-   `builder.extensions`; a `builder.checks` entry for dotfiles (`node --test
-   tag-pi/pi/agent/extensions/tests/`), whose coverage grows build by build. Build
-   `rule1-no-stash-red-green-copies` first, then `work-report-verify-source-claims`.
+2. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree or
+   a copy. Design and build order in [builder-design.md](builder-design.md).
+3. First builds on this machine: `git-root-protection` in `builder.extensions`; a
+   `builder.checks` entry for dotfiles (`node --test tag-pi/pi/agent/extensions/tests/`), whose
+   coverage grows build by build. Build `rule1-no-stash-red-green-copies` first, then `work-report-verify-source-claims`.
 
 Watch, no action yet:
 
