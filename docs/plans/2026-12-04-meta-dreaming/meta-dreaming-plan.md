@@ -185,7 +185,7 @@ In order; each is small unless marked.
 1. Still untested with real data: editing a candidate before approving (the `edits` field), and a
    candidate dropped at filing. Check the log when either happens.
 2. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree or
-   a copy. Steps 1 to 7 are done; step 8, the build run, is next. Start at "Status" in
+   a copy. Steps 1 to 8 are done; step 9, the `/dream-build` command, is next. Start at "Status" in
    [builder-design.md](builder-design.md).
 3. First builds on this machine: `git-root-protection` in `builder.extensions`; a
    `builder.checks` entry for dotfiles (`node --test tag-pi/pi/agent/extensions/tests/`), whose

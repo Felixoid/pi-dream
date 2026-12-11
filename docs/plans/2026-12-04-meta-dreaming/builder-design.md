@@ -5,8 +5,8 @@ the loop".
 
 ## Status
 
-Steps 1 to 7 of the [build order](#build-order) are done; step 8, the build run, is next. A new
-session starts here: read this doc, plan step 8 against the code, and wait for approval before
+Steps 1 to 8 of the [build order](#build-order) are done; step 9, `/dream-build`, is next. A new
+session starts here: read this doc, plan step 9 against the code, and wait for approval before
 writing it.
 
 ### Done
@@ -21,30 +21,50 @@ writing it.
 | 6. Settings | `9a1887f` Add the builder settings and resolve its extensions | `src/config.ts` (`config.builder`), `src/settings.ts`, `src/builder-extensions.ts` |
 | 6. Settings | `a4584b4` Let the builder use the dream worker's extensions | `src/settings.ts` |
 | 7. Worker | `f2f439d` Move the worker process into its own module | `src/worker.ts` (`spawnPi`) |
+| 8. Build run | (not committed yet) | `src/build.ts` (`startBuild`), `src/build-check.ts`, `src/lock.ts`, `src/prompt.ts` (`builderPrompt`), `src/builder-extensions.ts` (`buildInstallers`), `src/ideas.ts` (`markBuilt`, `markBuildFailed`) |
 
-Nothing calls the builder code yet: steps 8 and 9 wire it up.
+Nothing calls `startBuild` yet: step 9 wires it up.
 
-### What step 8 must respect
+### What step 9 must respect
 
-- Extensions: load `config.workerExtensions` first, then the resolved `builder.extensions`,
-  without duplicates. `resolveBuilderExtensions(entries, piInstallers(...))` resolves the second
-  list.
-- npm output: pi's package manager runs npm with inherited output, which would draw over pi's
-  screen. A cache install must run in a child process whose output goes to the build log.
-- Worker: `spawnPi` with the checkout as `cwd`, `tools: "*"`, `excludeTools: ["bash"]` when
-  `builder.bash` is off, the builder guard, and its environment: `PI_DREAM_BUILD_CHECKOUT`,
-  `PI_DREAM_BUILD_BASH=1`, `PI_DREAM_BUILD_GIT=full`, `PI_DREAM_BUILD_GH=1`, each only when its
-  setting allows it.
-- Prompt: "commit, push or post" follows `builder.git` and `builder.gh`. The target's path is
-  named relative to the checkout root: for a worktree, the real path relative to the repository;
-  for a copied folder, relative to that folder; a copied single file sits in the checkout under
-  its own name.
-- Committed: with `builder.git: full` the worker may commit itself; a build counts as committed
-  when the branch moved past the base. pi-dream commits only what is left.
-- Copy builds: `writeChangeDiff` after the worker; with `finish: commit`, `applyCopy` after a
-  passing check. The idea's `build:` block needs `target` (the live unit) for a copy.
-- Tests: a commit made by a test needs `-c commit.gpgsign=false`, as in `test/checkout.test.ts`,
-  or a signing config breaks it.
+- `startBuild(request)` returns `{ done, cancel }`. The caller takes `acquireBuildLock(dreamDir)`
+  first and releases it when `done` settles, as `/dream` does with the dream lock.
+- The request carries the model and thinking level already chosen (flag, then `builder.model`,
+  then the session's), the open ideas related to the one being built (`relatedIdeas` in
+  `src/ideas.ts` is still private), and `installers: (log) => buildInstallers(dirs, env, log)`.
+- `done` resolves to `not-started` (nothing ran, the idea is untouched), `failed` (the idea is open
+  with the reason) or `built`. `recorded: false` means the idea file changed during the build and
+  was left as it is; say so. `done` rejects only on an unexpected error, which `run.json` records.
+- The confirm dialog comes before `startBuild` makes the checkout, so it cannot show the branch
+  yet: `dream/<slug>`, or a `-2` suffix when that is taken.
+- `session_shutdown` must cancel a running build, as it does a dream.
+
+### How step 8 settled the open points
+
+- A check that fails in both rounds still marks the idea `built`, with `check: failed` and nothing
+  landed, so the user can look at the work. Only a worker that crashes, times out or is cancelled,
+  and a build that changed nothing, leave the idea `open` with the reason and a `failed` event.
+- A build that cannot start (a bad `--base`, `--in` that is not a work tree, a context file that
+  cannot be read, an extension that will not install) leaves the idea untouched and logs no event.
+  Its build folder is removed unless it holds an `install.log`.
+- A worktree counts as landed when HEAD moved past the base and nothing is left uncommitted, by the
+  worker or by pi-dream.
+- The guard's variables are always set (`PI_DREAM_BUILD_BASH=0` or `1`, `GIT=read` or `full`,
+  `GH=0` or `1`), so a value inherited from the parent cannot lift a limit.
+- `builder.timeoutMinutes` limits each worker round and each check, not the whole build.
+- The build folder holds `run.json`, `prompt.md`, `worker-1.log`, `check-1.log`, `worker-2.log`
+  and `check-2.log` for a second round, `install.log` when the cache installed something,
+  `summary.md`, `commit-message.txt` when pi-dream committed, and for a copy `original/`,
+  `checkout/` and `change.diff`.
+- The commit message is the text after the reply's last `## Commit message` heading, without
+  fences; the idea's title when there is none.
+- A copy of a single file, such as the user's `AGENTS.md`, never gives that file to the builder as
+  the repository's rules.
+- The check runs in its own process group, so stopping it stops what it started.
+- The cache installs with `pi install <source>` in a child process with
+  `PI_CODING_AGENT_DIR=<dreamDir>/extensions`, its output in `install.log`. The user's
+  `npmCommand` is copied into the cache's `settings.json` first. Checked by hand: pi installs
+  `npm:is-number` into `<cache>/npm/node_modules`, and the cache lookup finds it there.
 
 ### Not verified yet
 
@@ -54,7 +74,10 @@ Nothing calls the builder code yet: steps 8 and 9 wire it up.
   three owned ideas on this machine should resolve to `AGENTS.md`, the work-report skill folder
   and the pi-dream checkout (through the package name `@felixoid/pi-dream`).
 - The builder guard loads in real pi (checked with `--list-models`); it has not guarded a real
-  run.
+  run. `startBuild` has run only against the fake worker.
+- `summary.md` is the last worker log, so pi's stderr lands in it next to the reply.
+- A copy of a package folder has no `node_modules`; its check fails unless the worker installs
+  them, which it cannot do with bash off.
 
 ### Deferred to step 9
 
@@ -184,7 +207,8 @@ and so does any protection extension the user loads.
 - New status `built`, with `build:` fields: kind (worktree or copy), the build folder, checkout,
   the live target for a copy, repo, branch and base for a worktree, check (passed, failed or none),
   landed (true or false), date.
-- A build that fails twice, times out or is cancelled leaves the idea `open` with the reason.
+- A build whose worker fails, times out or is cancelled, or that changed nothing, leaves the idea
+  `open` with the reason. A check that fails twice still makes it `built`, with `check: failed`.
 - `/dream-ideas` on a built idea shows the checkout and summary, and offers Mark as done or
   Discard with a reason (back to `open`). A copy also offers Apply, or Restore once applied;
   discarding an applied copy restores first. The worktree, branch and build folder stay; pi-dream
@@ -216,8 +240,8 @@ and so does any protection extension the user loads.
 
   The model and thinking level default to the session's and pi's, as the dream's do; they do not
   inherit the dream's, which may be a cheaper model.
-- Build folders live in `<dreamDir>/builds/<id>/` (run.json, worker.log, check.log, summary.md,
-  checkout, and for a copy original and change.diff) and are not pruned.
+- Build folders live in `<dreamDir>/builds/<id>/` (run.json, prompt.md, worker-N.log,
+  check-N.log, summary.md, checkout, and for a copy original and change.diff) and are not pruned.
 
 ## Testing pi-dream
 
