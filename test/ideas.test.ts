@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
 import { type Candidate, type Idea, type IdeaBuild, parseCandidate, parseIdeaFile, serializeCandidate, serializeIdeaFile } from "../src/format.ts";
+import { prepareCopy } from "../src/copy.ts";
 import { localPackageRoots, toolingInventory } from "../src/tooling.ts";
 import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
@@ -71,8 +72,9 @@ test("a built idea round-trips with its build, and a broken build is refused", (
 	assert.ok(text.includes(block), text);
 	assert.deepEqual(parseIdeaFile(text), { ok: true, file });
 
-	const copy = { status: "built" as const, idea: IDEA, seen: [], build: { kind: "copy" as const, folder: "/dreams/builds/b-2", checkout: "/dreams/builds/b-2/checkout", check: "none" as const, landed: true, date: "2026-12-03" } };
+	const copy = { status: "built" as const, idea: IDEA, seen: [], build: { kind: "copy" as const, folder: "/dreams/builds/b-2", checkout: "/dreams/builds/b-2/checkout", target: "/agent/skills/x", check: "none" as const, landed: true, date: "2026-12-03" } };
 	assert.deepEqual(parseIdeaFile(serializeIdeaFile(copy)), { ok: true, file: copy });
+	assert.deepEqual(parseIdeaFile(serializeIdeaFile(copy).replace("  target: /agent/skills/x\n", "")), { ok: false, error: "build.target: required for a copy build" });
 
 	assert.deepEqual(parseIdeaFile(serializeIdeaFile({ status: "built", idea: IDEA, seen: [] })), { ok: false, error: "build: required for a built idea" });
 	assert.deepEqual(parseIdeaFile(text.replace("  branch: dream/batch-checkpoints\n", "")), { ok: false, error: "build.branch: required for a worktree build" });
@@ -272,14 +274,14 @@ test("discarding a build sends the idea back to open with the reason and shows t
 
 test("a copy, or a checkout the user made with --in, only gets the build folder in its cleanup commands", async () => {
 	const t = setup();
-	const copy: IdeaBuild = { kind: "copy", folder: `${t.root}/builds/b-2`, checkout: `${t.root}/builds/b-2/checkout`, check: "failed", landed: false, date: "2026-12-03" };
+	const copy: IdeaBuild = { kind: "copy", folder: `${t.root}/builds/b-2`, checkout: `${t.root}/builds/b-2/checkout`, target: `${t.root}/skills/copied`, check: "failed", landed: false, date: "2026-12-03" };
 	const own: IdeaBuild = { ...worktreeBuild(t.root), folder: `${t.root}/builds/b-3`, checkout: `${t.root}/my checkout` };
 	t.write("ideas/copy.md", serializeIdeaFile({ status: "built", idea: { ...LOCAL_IDEA, name: "copied" }, seen: [], build: copy }));
 	t.write("ideas/own.md", serializeIdeaFile({ status: "built", idea: { ...LOCAL_IDEA, name: "own" }, seen: [], build: own }));
 	const s = await t.command("dream-ideas", "", [
 		choose("revise skill copied"),
 		(d) => {
-			assert.match(selectTitle(d), /^revise skill copied\n\nBuilt in a copy on 2026-12-03, check failed, not applied\.\nCheckout: \S+\/builds\/b-2\/checkout\n\nNo summary in \S+\/builds\/b-2\.$/);
+			assert.match(selectTitle(d), /^revise skill copied\n\nBuilt in a copy on 2026-12-03, check failed, not applied\.\nCheckout: \S+\/builds\/b-2\/checkout\nLive files: \S+\/skills\/copied\n\nNo summary in \S+\/builds\/b-2\.$/);
 			return choose(DISCARD)(d);
 		},
 		() => "too big",
@@ -290,6 +292,74 @@ test("a copy, or a checkout the user made with --in, only gets the build folder 
 	]);
 	assert.ok(messages(s).includes(`pi-dream: ideas/copy.md is open again. The build is still there; to remove it:\n  rm -rf ${t.root}/builds/b-2\n`), messages(s));
 	assert.ok(messages(s).endsWith(`pi-dream: ideas/own.md is open again. The build is still there; to remove it:\n  rm -rf ${t.root}/builds/b-3`), messages(s));
+});
+
+const APPLY = "Apply the change to the live files";
+const RESTORE = "Restore the live files from the backup";
+
+/** A copy build of a live skill whose worker changed SKILL.md from "old" to "new". */
+async function copyBuild(t: ReturnType<typeof setup>, name: string): Promise<{ live: string; build: IdeaBuild }> {
+	const live = join(t.root, "skills", name);
+	mkdirSync(live, { recursive: true });
+	writeFileSync(join(live, "SKILL.md"), "old\n");
+	const folder = join(t.root, "builds", name);
+	const { checkout } = await prepareCopy({ unit: live, folder });
+	writeFileSync(join(checkout, "SKILL.md"), "new\n");
+	const build: IdeaBuild = { kind: "copy", folder, checkout, target: live, check: "passed", landed: false, date: "2026-12-03" };
+	t.write(`ideas/${name}.md`, serializeIdeaFile({ status: "built", idea: { ...LOCAL_IDEA, name }, seen: [], build }));
+	return { live, build };
+}
+
+const outcomes = (t: ReturnType<typeof setup>) => t.read("outcomes/mc-fel.jsonl").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown);
+const event = (outcome: string, reason?: string) => ({ date: "2026-12-03", source: "build", outcome, kind: "idea", action: "idea", subject: "report", ...(reason ? { reason } : {}) });
+
+test("Apply writes a copy build to the live files and records it; discarding an applied copy restores first", async () => {
+	const t = setup();
+	const { live, build } = await copyBuild(t, "report");
+	const s = await t.command("dream-ideas", "", [
+		choose("revise skill report"),
+		(d) => {
+			assert.deepEqual(d.method === "select" ? d.options : [], [APPLY, "Mark as done", DISCARD, "Back"]);
+			return choose(APPLY)(d);
+		},
+		choose("revise skill report"),
+		(d) => {
+			assert.match(selectTitle(d), /check passed, applied\./);
+			assert.deepEqual(d.method === "select" ? d.options : [], [RESTORE, "Mark as done", DISCARD, "Back"]);
+			return choose(DISCARD)(d);
+		},
+		() => "not needed after all",
+		() => undefined,
+	]);
+	assert.equal(readFileSync(join(live, "SKILL.md"), "utf8"), "old\n");
+	const said = [`pi-dream: applied 1 file in ${live}: SKILL.md.`, `pi-dream: restored 1 file in ${live}: SKILL.md.`, "pi-dream: ideas/report.md is open again."].join("\n");
+	assert.ok(messages(s).includes(said), messages(s));
+	assert.deepEqual(parseIdeaFile(t.read("ideas/report.md")), { ok: true, file: { status: "open", idea: { ...LOCAL_IDEA, name: "report" }, seen: [], updated: "2026-12-03", reason: "not needed after all" } });
+	assert.deepEqual(outcomes(t), [event("applied"), event("restored"), event("discarded", "not needed after all")]);
+	assert.ok(existsSync(join(build.folder, "original", "SKILL.md")));
+});
+
+test("Apply after a live edit, or a discard whose restore meets one, changes nothing", async () => {
+	const t = setup();
+	const { live } = await copyBuild(t, "report");
+	writeFileSync(join(live, "SKILL.md"), "edited by hand\n");
+	const before = t.read("ideas/report.md");
+	const refused = await t.command("dream-ideas", "", [choose("revise skill report"), choose(APPLY), () => undefined]);
+	assert.ok(messages(refused).includes(`pi-dream: Apply stopped: these files changed in ${live} since the build: SKILL.md; nothing was written`), messages(refused));
+	assert.equal(t.read("ideas/report.md"), before);
+	assert.equal(existsSync(join(t.memoryRoot, "outcomes")), false);
+
+	writeFileSync(join(live, "SKILL.md"), "old\n");
+	await t.command("dream-ideas", "", [choose("revise skill report"), choose(APPLY), () => undefined]);
+	writeFileSync(join(live, "SKILL.md"), "edited after apply\n");
+	const discard = await t.command("dream-ideas", "", [choose("revise skill report"), choose(DISCARD), () => "no", () => undefined]);
+	assert.match(messages(discard), /pi-dream: Restore stopped: /);
+	assert.doesNotMatch(messages(discard), /open again/);
+	const parsed = parseIdeaFile(t.read("ideas/report.md"));
+	assert.ok(parsed.ok);
+	assert.deepEqual({ status: parsed.file.status, landed: parsed.file.build?.landed }, { status: "built", landed: true });
+	assert.equal(readFileSync(join(live, "SKILL.md"), "utf8"), "edited after apply\n");
+	assert.deepEqual(outcomes(t), [event("applied")]);
 });
 
 test("a local idea's work prompt asks for a plan first, then for dream_idea_done with the file", async () => {

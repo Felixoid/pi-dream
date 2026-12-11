@@ -4,6 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { writeAtomic } from "./files.ts";
 import { type IdeaBuild, type IdeaFile, parseIdeaFile, serializeIdeaFile } from "./format.ts";
+import { applyCopy, restoreCopy } from "./copy.ts";
 import { appendOutcome } from "./outcomes.ts";
 import { searchableSelect } from "./pick.ts";
 import { ideaTitle } from "./review.ts";
@@ -62,6 +63,8 @@ const WORK = "Work on it (puts a prompt in the editor)";
 const DONE = "Mark as done";
 const DROP = "Drop it";
 const DISCARD = "Discard the build (the idea goes back to open)";
+const APPLY = "Apply the change to the live files";
+const RESTORE = "Restore the live files from the backup";
 const BACK = "Back";
 
 /** What a built idea's dialog shows: where the change is and the builder's summary. */
@@ -71,6 +74,7 @@ function buildReport(build: IdeaBuild): string {
 	return [
 		`Built in a ${build.kind} on ${build.date}, check ${build.check}, ${landed}.`,
 		`Checkout: ${build.checkout}`,
+		...(build.target ? [`Live files: ${build.target}`] : []),
 		...(build.branch ? [`Branch: ${build.branch} from ${build.base ?? "?"}`] : []),
 		"",
 		summary === undefined ? `No summary in ${build.folder}.` : summary.trimEnd(),
@@ -105,7 +109,7 @@ function isInsideFolder(folder: string, path: string): boolean {
 	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
-/** Lists the open and built ideas. An open one can be worked on, marked done or dropped; a built one marked done or its build discarded. */
+/** Lists the open and built ideas. An open one can be worked on, marked done or dropped; a built one marked done or its build discarded, and a copy applied or restored. */
 export async function runIdeas(ctx: ExtensionContext, memoryRoot: string, today: string, host: string): Promise<void> {
 	for (;;) {
 		const { ideas, warnings } = await listIdeas(memoryRoot);
@@ -148,16 +152,30 @@ async function openIdea(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntr
 	return undefined;
 }
 
+function builtActions(build: IdeaBuild): string[] {
+	const copy = build.kind === "copy" ? [build.landed ? RESTORE : APPLY] : [];
+	return [...copy, DONE, DISCARD, BACK];
+}
+
 async function builtIdea(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry, build: IdeaBuild): Promise<void> {
-	const action = await ctx.ui.select(`${ideaTitle(entry.file.idea)}\n\n${buildReport(build)}`, [DONE, DISCARD, BACK]);
+	const action = await ctx.ui.select(`${ideaTitle(entry.file.idea)}\n\n${buildReport(build)}`, builtActions(build));
 	if (action === undefined || action === BACK) return;
 	if (action === DONE) {
 		if (await closeIdea(store, entry, { status: "done", by: "user" })) ctx.ui.notify(`pi-dream: ${entry.rel} marked done.`);
 		else ctx.ui.notify(CHANGED_ELSEWHERE(entry.rel), "warning");
 		return;
 	}
+	if (action === APPLY || action === RESTORE) {
+		await landCopy(ctx, store, entry, build, action === APPLY ? "applied" : "restored");
+		return;
+	}
 	const reason = (await ctx.ui.input("Why discard this build? (one line)"))?.trim();
 	if (!reason) return;
+	if (build.kind === "copy" && build.landed) {
+		const restored = await landCopy(ctx, store, entry, build, "restored");
+		if (!restored) return;
+		entry = restored;
+	}
 	if (!(await discardBuild(store, entry, reason))) {
 		ctx.ui.notify(CHANGED_ELSEWHERE(entry.rel), "warning");
 		return;
@@ -171,12 +189,45 @@ export interface IdeaStore {
 	today: string;
 }
 
-/** Writes the idea unless its file changed since it was read; false, with nothing written, when it did. */
-async function rewriteIdea(store: IdeaStore, entry: IdeaEntry, file: IdeaFile): Promise<boolean> {
-	const now = await readFile(join(store.memoryRoot, entry.rel), "utf8").catch(() => undefined);
-	if (now !== entry.text) return false;
-	await writeAtomic(join(store.memoryRoot, entry.rel), serializeIdeaFile(file));
-	return true;
+async function unchanged(store: IdeaStore, entry: IdeaEntry): Promise<boolean> {
+	return (await readFile(join(store.memoryRoot, entry.rel), "utf8").catch(() => undefined)) === entry.text;
+}
+
+/** Writes the idea unless its file changed since it was read; the rewritten entry, or undefined with nothing written. */
+async function rewriteIdea(store: IdeaStore, entry: IdeaEntry, file: IdeaFile): Promise<IdeaEntry | undefined> {
+	if (!(await unchanged(store, entry))) return undefined;
+	const text = serializeIdeaFile(file);
+	await writeAtomic(join(store.memoryRoot, entry.rel), text);
+	return { rel: entry.rel, text, file };
+}
+
+/** Applies a copy build to the live files, or restores them; the idea records it. The rewritten entry, or undefined after telling the user why not. */
+async function landCopy(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry, build: IdeaBuild, outcome: "applied" | "restored"): Promise<IdeaEntry | undefined> {
+	if (!build.target) {
+		ctx.ui.notify(`pi-dream: ${entry.rel} does not say where the live files are.`, "error");
+		return undefined;
+	}
+	if (!(await unchanged(store, entry))) {
+		ctx.ui.notify(CHANGED_ELSEWHERE(entry.rel), "warning");
+		return undefined;
+	}
+	let paths: string[];
+	try {
+		paths = outcome === "applied" ? await applyCopy(build.target, build.folder) : await restoreCopy(build.target, build.folder);
+	} catch (error) {
+		ctx.ui.notify(`pi-dream: ${outcome === "applied" ? "Apply" : "Restore"} stopped: ${(error as Error).message}`, "error");
+		return undefined;
+	}
+	const file: IdeaFile = { ...entry.file, updated: store.today, build: { ...build, landed: outcome === "applied" } };
+	const rewritten = await rewriteIdea(store, entry, file);
+	if (!rewritten) {
+		ctx.ui.notify(`pi-dream: the live files were ${outcome}, but ${entry.rel} changed meanwhile and does not record it.`, "warning");
+		return undefined;
+	}
+	await appendOutcome(store.memoryRoot, store.host, { date: store.today, source: "build", outcome, kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
+	const files = paths.length === 1 ? "1 file" : `${paths.length} files`;
+	ctx.ui.notify(`pi-dream: ${outcome} ${files} in ${build.target}${paths.length > 0 ? `: ${paths.join(", ")}` : ""}.`);
+	return rewritten;
 }
 
 interface IdeaClose {

@@ -51,6 +51,8 @@ export interface IdeaBuild {
 	/** The build folder, with summary.md and the logs. */
 	folder: string;
 	checkout: string;
+	/** For a copy: the live file or folder that Apply writes to. */
+	target?: string;
 	/** For a worktree: the repository, the build branch and the commit it started from. */
 	repo?: string;
 	branch?: string;
@@ -398,7 +400,8 @@ function ideaFields(idea: Idea): Record<string, unknown> {
 	return data;
 }
 
-const WORKTREE_KEYS = ["repo", "branch", "base"] as const;
+const KIND_KEYS = { worktree: ["repo", "branch", "base"], copy: ["target"] } as const;
+const OPTIONAL_KEYS = ["target", "repo", "branch", "base"] as const;
 
 function parseBuild(value: unknown): IdeaBuild | string {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return "build: expected a mapping";
@@ -409,14 +412,14 @@ function parseBuild(value: unknown): IdeaBuild | string {
 	if (!BUILD_CHECKS.includes(check as BuildCheck)) return `build.check: expected one of ${BUILD_CHECKS.join(", ")}`;
 	const landed = asString(data.landed);
 	if (landed !== "true" && landed !== "false") return "build.landed: expected true or false";
-	const required = ["folder", "checkout", "date", ...(kind === "worktree" ? WORKTREE_KEYS : [])];
+	const required = ["folder", "checkout", "date", ...KIND_KEYS[kind as BuildKind]];
 	const missing = required.find((key) => !asString(data[key]));
 	if (missing) return `build.${missing}: required for a ${kind} build`;
 	const folder = asString(data.folder) ?? "";
 	const checkout = asString(data.checkout) ?? "";
 	const date = asString(data.date) ?? "";
 	const build: IdeaBuild = { kind: kind as BuildKind, folder, checkout, check: check as BuildCheck, landed: landed === "true", date };
-	for (const key of WORKTREE_KEYS) {
+	for (const key of OPTIONAL_KEYS) {
 		const text = asString(data[key]);
 		if (text) build[key] = text;
 	}
@@ -425,7 +428,7 @@ function parseBuild(value: unknown): IdeaBuild | string {
 
 function buildFields(build: IdeaBuild): Record<string, unknown> {
 	const data: Record<string, unknown> = { kind: build.kind, folder: build.folder, checkout: build.checkout };
-	for (const key of WORKTREE_KEYS) if (build[key]) data[key] = build[key];
+	for (const key of OPTIONAL_KEYS) if (build[key]) data[key] = build[key];
 	return { ...data, check: build.check, landed: String(build.landed), date: build.date };
 }
 

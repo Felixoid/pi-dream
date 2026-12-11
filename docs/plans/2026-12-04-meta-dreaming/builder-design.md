@@ -46,12 +46,15 @@ and so does any protection extension the user loads.
 
 - pi-dream copies the target into `<dreamDir>/builds/<id>/original/` and
   `<dreamDir>/builds/<id>/checkout/`, following symlinks to the real files: a skill's folder, an
-  extension's file or package folder, an `AGENTS.md` file.
-- `original/` is the backup and the base of `change.diff` (`git diff --no-index original
-  checkout`), saved next to `summary.md`.
-- Apply copies the changed files over the live ones. It first checks that the live files still
-  match `original/`; when they don't, it applies nothing and shows the difference.
-- Restore copies `original/` back over the live files.
+  extension's file or package folder, an `AGENTS.md` file. A folder's contents become the
+  checkout root; `.git` and `node_modules` are not copied, and Apply never writes them.
+- `original/` is the backup and the base of `change.diff`, one `git diff --no-index` per file
+  Apply would write or delete, saved next to `summary.md`.
+- Apply writes the changed files over the live ones, through symlinks, and deletes the ones the
+  build deleted. It first checks that each of those live files still matches `original/`; when
+  one doesn't, it writes nothing and names it.
+- Restore does the same the other way round: the live files must still match `checkout/`, so an
+  edit made after Apply is never overwritten.
 
 ## The builder worker
 
@@ -96,8 +99,9 @@ and so does any protection extension the user loads.
 
 ## Idea lifecycle and outcomes
 
-- New status `built`, with `build:` fields: kind (worktree or copy), checkout, branch and base for a
-  worktree, check (passed, failed or none), landed (true or false), date.
+- New status `built`, with `build:` fields: kind (worktree or copy), the build folder, checkout,
+  the live target for a copy, repo, branch and base for a worktree, check (passed, failed or none),
+  landed (true or false), date.
 - A build that fails twice, times out or is cancelled leaves the idea `open` with the reason.
 - `/dream-ideas` on a built idea shows the checkout and summary, and offers Mark as done or
   Discard with a reason (back to `open`). A copy also offers Apply, or Restore once applied;
