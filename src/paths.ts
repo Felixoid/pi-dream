@@ -1,5 +1,6 @@
-// No imports beyond node: the worker guard loads this file on its own.
+// No imports beyond node: the worker guards load this file on their own.
 import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 export function isInside(root: string, path: string): boolean {
@@ -16,4 +17,12 @@ export function realPath(path: string): string {
 		current = dirname(current);
 	}
 	return join(realpathSync(current), ...rest);
+}
+
+/** Resolves a tool's path argument like pi's tools do (`@` prefix, `~`), then through symlinks. */
+export function resolveToolPath(cwd: string, raw: unknown): string {
+	let path = typeof raw === "string" && raw.trim() ? raw.trim() : ".";
+	if (path.startsWith("@")) path = path.slice(1);
+	if (path === "~" || path.startsWith("~/")) path = join(homedir(), path.slice(1));
+	return realPath(resolve(cwd, path));
 }
