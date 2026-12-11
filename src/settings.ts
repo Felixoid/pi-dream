@@ -155,7 +155,7 @@ async function pickExtensions(ctx: ExtensionContext, list: ExtensionList, curren
 }
 
 /** Asks for one setting's new value; undefined keeps it, null resets it to the default. */
-async function pick(ctx: ExtensionContext, field: Field, current: unknown, models: readonly ModelChoice[], workerModels: ReadonlySet<string> | undefined): Promise<unknown> {
+async function pick(ctx: ExtensionContext, field: Field, current: unknown, models: readonly ModelChoice[], workerModels: ReadonlySet<string> | undefined, command = "/dream"): Promise<unknown> {
 	const reset = `${RESET} (${field.fallback})`;
 	if (field.kind === "model" || field.kind === "thinking") {
 		const values = field.kind === "model" ? modelOptions(models, workerModels) : [...THINKING_LEVELS];
@@ -164,7 +164,7 @@ async function pick(ctx: ExtensionContext, field: Field, current: unknown, model
 		if (choice === reset) return null;
 		if (!choice.endsWith(UNAVAILABLE_MARK)) return choice;
 		const model = choice.slice(0, -UNAVAILABLE_MARK.length);
-		ctx.ui.notify(`pi-dream: ${model} is ${UNAVAILABLE_HINT}; /dream will refuse it until then.`, "warning");
+		ctx.ui.notify(`pi-dream: ${model} is ${UNAVAILABLE_HINT}; ${command} will refuse it until then.`, "warning");
 		return model;
 	}
 	if (field.kind === "choice") {
@@ -240,6 +240,28 @@ export interface SettingsSources {
 	extensions: readonly string[];
 	/** The package sources in pi's settings, offered in the builder.extensions picker. */
 	packages: readonly string[];
+	/** Where pi installed a package source for the user, or undefined. */
+	installedPath: (source: string) => string | undefined;
+}
+
+function workerExtensionPaths(draft: Record<string, unknown>, home: string): string[] {
+	return Array.isArray(draft.workerExtensions) ? (draft.workerExtensions as string[]).map((p) => expandHome(p, home)) : [];
+}
+
+/**
+ * What the builder loads that can be listed without installing anything: workerExtensions, then
+ * builder.extensions that are paths, built-ins or packages the user installed. A model from a
+ * package not installed yet shows as unavailable until the first build installs it.
+ */
+function builderExtensionPaths(draft: Record<string, unknown>, section: Record<string, unknown>, sources: SettingsSources, home: string): string[] {
+	const entries = Array.isArray(section.extensions) ? (section.extensions as string[]) : [];
+	const loadable = entries.flatMap((entry) => {
+		if (entry.startsWith("builtin:")) return [entry];
+		if (!isPackageSource(entry)) return [expandHome(entry, home)];
+		const installed = sources.installedPath(entry);
+		return installed ? [installed] : [];
+	});
+	return [...new Set([...workerExtensionPaths(draft, home), ...loadable])];
 }
 
 /** The builder's own menu; changes go into the draft, which the main menu saves. */
@@ -255,7 +277,7 @@ async function runBuilderMenu(ctx: ExtensionContext, draft: Record<string, unkno
 		const value =
 			field.kind === "sources"
 				? await pickExtensions(ctx, BUILDER_EXTENSIONS, section[field.key], [...sources.packages, ...BUILTIN_EXTENSIONS, ...sources.extensions], home)
-				: await pick(ctx, field, section[field.key], sources.models, undefined);
+				: await pick(ctx, field, section[field.key], sources.models, field.kind === "model" ? await sources.workerModelsFor(builderExtensionPaths(draft, section, sources, home)) : undefined, "/dream-build");
 		if (value === null) delete section[field.key];
 		else if (value !== undefined) section[field.key] = value;
 	}
@@ -302,7 +324,7 @@ export async function runSettings(ctx: ExtensionContext, environment: Environmen
 			await runBuilderMenu(ctx, draft, sources, dirs.home);
 			continue;
 		}
-		const extensions = Array.isArray(draft.workerExtensions) ? (draft.workerExtensions as string[]).map((p) => expandHome(p, dirs.home)) : [];
+		const extensions = workerExtensionPaths(draft, dirs.home);
 		const value =
 			field.kind === "extensions"
 				? await pickExtensions(ctx, WORKER_EXTENSIONS, draft[field.key], sources.extensions, dirs.home)

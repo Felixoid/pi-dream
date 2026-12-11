@@ -278,3 +278,32 @@ test("resetting every builder value drops the builder section", async () => {
 	await t.open([choose("builder:"), choose("gh:"), choose("Reset to default"), choose("Back"), choose("Save")]);
 	assert.deepEqual(t.saved(), {});
 });
+
+test("the builder's model list counts workerExtensions and its own extensions, and picking a missing one names /dream-build", async () => {
+	/** An extension file whose only job is the model it provides, as the fake worker reads it. */
+	const provider = (t: ReturnType<typeof setup>, name: string) => writeFileSync(join(t.root, name), "// provides: anthropic claude-x\nexport default () => {};");
+	const pickModel = (expected: string[], answer: string): Responder[] => [
+		choose("builder:"),
+		choose("model:"),
+		(d) => {
+			assert.deepEqual(options(d).slice(1), expected);
+			return answer;
+		},
+		choose("Back"),
+		choose("Save"),
+	];
+
+	const bare = setup();
+	const missing = await bare.open(pickModel(["test/model", "anthropic/claude-x (not available to the worker)"], "anthropic/claude-x (not available to the worker)"));
+	assert.match(missing.notifications.map((n) => n.message).join("\n"), /anthropic\/claude-x is not available to the worker; .* \/dream-build will refuse it until then/);
+
+	const fromWorker = setup({ workerExtensions: ["~/worker-provider.ts"] });
+	provider(fromWorker, "worker-provider.ts");
+	await fromWorker.open(pickModel(["test/model", "anthropic/claude-x"], "anthropic/claude-x"));
+	assert.deepEqual(fromWorker.saved(), { workerExtensions: ["~/worker-provider.ts"], builder: { model: "anthropic/claude-x" } });
+
+	const fromBuilder = setup({ builder: { extensions: ["~/builder-provider.ts"] } });
+	provider(fromBuilder, "builder-provider.ts");
+	await fromBuilder.open(pickModel(["test/model", "anthropic/claude-x"], "anthropic/claude-x"));
+	assert.deepEqual(fromBuilder.saved(), { builder: { extensions: ["~/builder-provider.ts"], model: "anthropic/claude-x" } });
+});

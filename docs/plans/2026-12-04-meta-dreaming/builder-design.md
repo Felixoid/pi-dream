@@ -79,8 +79,10 @@ and so does any protection extension the user loads.
   `builder.extensions`.
 - `builder.bash: false` drops bash, for users without such a fence. The worker then cannot run the
   check or set up an environment; pi-dream's check rounds give it the output.
-- `builder.extensions` lists what it loads (`--no-extensions` plus `-e` for each); the rest of the
-  user's extensions stay out. An entry is resolved when a build starts:
+- It loads `workerExtensions` first, so the providers the dream worker gets work for the builder
+  too, then `builder.extensions`, without duplicates (`--no-extensions` plus `-e` for each); the
+  rest of the user's extensions stay out. A `builder.extensions` entry is resolved when a build
+  starts:
   - a package source (`npm:`, `git:`, a URL) the user installed in pi: the copy in their agent
     dir, found with pi's own `DefaultPackageManager`;
   - any other package source: a shared cache in `<dreamDir>/extensions/`, installed there on first

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { type ModelChoice, dreamCompletions } from "./completions.ts";
 import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable, migrateSettingsFile, resolveDirs } from "./config.ts";
+import { piInstallers } from "./builder-extensions.ts";
 import { discoverExtensions, siblingCheckouts } from "./discover.ts";
 import {
 	acquireDreamLock,
@@ -202,7 +203,9 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				if (parsed.subcommand === "config") {
 					if (!ctx.hasUI) return;
 					const extensions = await findExtensions(ctx.cwd);
-					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions, packages: packageSettings(pi) });
+					const { user } = piInstallers({ ...resolveDirs(options), cwd: ctx.cwd });
+					const installedPath = (source: string) => user.getInstalledPath(source, "user");
+					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions, packages: packageSettings(pi), installedPath });
 				}
 				if (parsed.subcommand === "cancel") {
 					if (!running) return tell(ctx, "pi-dream: no dream is running.");

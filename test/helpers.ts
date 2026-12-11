@@ -212,6 +212,12 @@ import { join as fakeJoin } from "node:path";
 if (process.argv.includes("--list-models")) {
   console.log("provider  model  context");
   for (const row of (process.env.FAKE_MODELS ?? "test model,anthropic claude-x,config model,flag model").split(",")) console.log(row);
+  // An extension loaded by path provides the model its "// provides: <provider> <model>" line names.
+  process.argv.forEach((arg, i) => {
+    const path = process.argv[i + 1] ?? "";
+    const provides = arg === "-e" && fakeExists(path) ? new RegExp("// provides: (.+)").exec(fakeRead(path, "utf8"))?.[1] : undefined;
+    if (provides) console.log(provides);
+  });
   process.exit(0);
 }
 if (process.env.PI_DREAM_PHASE === "digest") {
