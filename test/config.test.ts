@@ -164,3 +164,65 @@ test("model and thinking come from settings.json; bad values are reported and ig
 	assert.equal(config.thinking, undefined);
 	assert.equal(warnings.length, 2);
 });
+
+function loadWith(settings: Record<string, unknown>) {
+	const home = tempRoot();
+	const agentDir = join(home, "agent");
+	mkdirSync(join(agentDir, "dreams"), { recursive: true });
+	writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify(settings));
+	return { home, file: join(agentDir, "dreams", "settings.json"), ...loadConfig({ home, agentDir, env: {}, hostname: "h" }) };
+}
+
+const BUILDER_DEFAULT = { extensions: [], contextFiles: [], bash: true, git: "read", gh: false, finish: "leave", checks: {}, timeoutMinutes: 30 };
+
+test("without a builder section the builder has its defaults", () => {
+	const { config, warnings } = loadWith({});
+	assert.deepEqual(config.builder, BUILDER_DEFAULT);
+	assert.deepEqual(warnings, []);
+});
+
+test("the builder section expands paths, keeps package sources and built-ins as written", () => {
+	const { config, warnings, home } = loadWith({
+		builder: {
+			model: "a/b",
+			thinking: "high",
+			extensions: ["npm:@gwynnnplaine/pi-github", "~/ext/guard.ts", "builtin:mcp", "git:github.com/o/r@v1"],
+			contextFiles: ["~/style.md"],
+			bash: false,
+			git: "full",
+			gh: true,
+			finish: "commit",
+			checks: { "~/src/dotfiles": "node --test" },
+			timeoutMinutes: 10,
+		},
+	});
+	assert.deepEqual(warnings, []);
+	assert.deepEqual(config.builder, {
+		model: "a/b",
+		thinking: "high",
+		extensions: ["npm:@gwynnnplaine/pi-github", join(home, "ext", "guard.ts"), "builtin:mcp", "git:github.com/o/r@v1"],
+		contextFiles: [join(home, "style.md")],
+		bash: false,
+		git: "full",
+		gh: true,
+		finish: "commit",
+		checks: { [join(home, "src", "dotfiles")]: "node --test" },
+		timeoutMinutes: 10,
+	});
+});
+
+test("a bad builder value warns and keeps its default; a bad section keeps them all", () => {
+	const bad = loadWith({ builder: { git: "write", bash: "yes", checks: { "~/r": "" }, timeoutMinutes: 0, model: "gpt", extra: 1 } });
+	assert.deepEqual(bad.config.builder, BUILDER_DEFAULT);
+	assert.deepEqual(bad.warnings, [
+		`${bad.file}: builder.git must be read or full, using the default`,
+		`${bad.file}: builder.bash must be true or false, using the default`,
+		`${bad.file}: builder.checks must be an object of folder to command, using the default`,
+		`${bad.file}: builder.timeoutMinutes must be a positive integer, using the default`,
+		`${bad.file}: builder.model must be provider/model, using the default`,
+		`${bad.file}: unknown key builder.extra is ignored`,
+	]);
+	const list = loadWith({ builder: [] });
+	assert.deepEqual(list.config.builder, BUILDER_DEFAULT);
+	assert.deepEqual(list.warnings, [`${list.file}: builder must be an object, using the defaults`]);
+});

@@ -202,7 +202,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				if (parsed.subcommand === "config") {
 					if (!ctx.hasUI) return;
 					const extensions = await findExtensions(ctx.cwd);
-					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions });
+					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions, packages: packageSettings(pi) });
 				}
 				if (parsed.subcommand === "cancel") {
 					if (!running) return tell(ctx, "pi-dream: no dream is running.");
@@ -408,6 +408,17 @@ function extensionSettings(pi: ExtensionAPI): string[] {
 	try {
 		const value = (pi.getSettings() as { extensions?: unknown }).extensions;
 		return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+/** The package sources in pi's settings; an entry is a source or an object with one. */
+function packageSettings(pi: ExtensionAPI): string[] {
+	try {
+		const value = (pi.getSettings() as { packages?: unknown }).packages;
+		if (!Array.isArray(value)) return [];
+		return value.map((p: unknown) => (typeof p === "string" ? p : (p as { source?: unknown } | null)?.source)).filter((s): s is string => typeof s === "string");
 	} catch {
 		return [];
 	}

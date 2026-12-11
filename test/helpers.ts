@@ -37,7 +37,8 @@ export interface FakePi {
 	tool(name: string, params: Record<string, unknown>, ctx?: any): Promise<{ content: Array<{ type: string; text: string }> }>;
 }
 
-export function fakePi(): FakePi {
+/** `settings` is what pi.getSettings() returns: pi's merged settings, not pi-dream's. */
+export function fakePi(options: { settings?: Record<string, unknown> } = {}): FakePi {
 	const handlers = new Map<string, Handler[]>();
 	const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> | void }>();
 	const tools = new Map<string, any>();
@@ -56,7 +57,7 @@ export function fakePi(): FakePi {
 		},
 		getCommands: () => [],
 		getAllTools: () => [],
-		getSettings: () => ({}),
+		getSettings: () => options.settings ?? {},
 	};
 	return {
 		api,

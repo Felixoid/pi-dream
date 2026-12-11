@@ -61,23 +61,36 @@ and so does any protection extension the user loads.
 - Its own context, never the user's `AGENTS.md`: personal rules can forbid what the builder must
   do (edit without a planning round, work on a branch the user did not make). The worker runs with
   `--no-context-files` and gets:
-  - pi-dream's builder prompt: build the approved idea, do not wait for approval, never commit,
-    push or post, set up whatever environment the change needs and leave the checkout clean, add a
-    test for changed behavior when the target has tests, and end with what changed, how it was
-    checked and a suggested commit message;
+  - pi-dream's builder prompt: build the approved idea, do not wait for approval, commit, push or
+    post only as far as `builder.git` and `builder.gh` allow, set up whatever environment the
+    change needs and leave the checkout clean, add a test for changed behavior when the target has
+    tests, and end with what changed, how it was checked and a suggested commit message;
   - the repository's own `AGENTS.md` or `CLAUDE.md` from the checkout root;
   - the files in `builder.contextFiles`, for the user's own style or rules;
   - the idea's Problem, Change and Check, and other open ideas for the same target and name.
-- Tools: read, grep, find, ls, edit, write and bash. pi-dream's builder guard keeps edit and write
-  inside the checkout, refuses `gh`, and refuses `git` other than status, diff, log, show, grep,
-  ls-files and blame.
+- Tools: every tool of what it loads (`--tools '*'`, with `--exclude-tools bash` when bash is
+  off): pi's built-ins and the tools of `builder.extensions`. pi-dream's builder guard keeps edit
+  and write inside the checkout. In bash it follows two settings:
+  - `builder.git`: `read` (default) allows status, diff, log, show, grep, ls-files, blame and
+    rev-parse; `full` allows any git command;
+  - `builder.gh`: `false` (default) refuses `gh`; `true` allows it.
 - The git filter is best effort: it reads the command's words, so `sh -c` or an alias gets past
   it. The fence for bash is the user's own protection extension, loaded through
   `builder.extensions`.
 - `builder.bash: false` drops bash, for users without such a fence. The worker then cannot run the
   check or set up an environment; pi-dream's check rounds give it the output.
-- `builder.extensions` lists the extensions it loads (`--no-extensions` plus `-e` for each). The
-  rest of the user's extensions stay out, so there is no tool to post with.
+- `builder.extensions` lists what it loads (`--no-extensions` plus `-e` for each); the rest of the
+  user's extensions stay out. An entry is resolved when a build starts:
+  - a package source (`npm:`, `git:`, a URL) the user installed in pi: the copy in their agent
+    dir, found with pi's own `DefaultPackageManager`;
+  - any other package source: a shared cache in `<dreamDir>/extensions/`, installed there on first
+    use with pi's package manager and in-memory settings, so pi's `settings.json` never changes;
+  - a path or `builtin:<name>`: as it is. MCP is the built-in `builtin:mcp`, and `codemode`
+    servers also need `builtin:codemode`; without them the builder has no MCP tools.
+- A loaded extension reads its own settings from the user's agent dir as usual: pi-github's
+  `writes: confirm` refuses every write, because the builder has no UI to ask.
+- pi runs npm with inherited output, which would draw over pi's screen, so the build installs into
+  the cache from a child process whose output goes to the build log.
 
 ## Checks
 
@@ -95,6 +108,9 @@ and so does any protection extension the user loads.
   a copy it applies the change to the live files. A failing check never lands anything. When the
   commit or apply fails (signing that needs a prompt, a hook, live files that changed), the change
   waits as with `leave` and the result says why.
+- With `builder.git: full` the worker may commit on the build branch itself; pi-dream then commits
+  only what is left uncommitted, and the build counts as committed when the branch moved past the
+  base.
 - The worker's reply is saved as `summary.md` in the build folder.
 
 ## Idea lifecycle and outcomes
@@ -124,6 +140,8 @@ and so does any protection extension the user loads.
     "extensions": [],
     "contextFiles": [],
     "bash": true,
+    "git": "read",
+    "gh": false,
     "finish": "leave",
     "checks": { "~/src/repo": "make test" },
     "timeoutMinutes": 30
@@ -142,10 +160,13 @@ and so does any protection extension the user loads.
 - The copy: a target behind a symlink, `change.diff`, Apply, Apply after the live file changed,
   Restore.
 - The builder guard: edit or write outside the checkout, `git commit`, `git push` and `gh` refused,
-  `git diff` allowed, bash off.
+  `git diff` allowed, bash off, and `builder.git: full` and `builder.gh: true` each lifting its
+  limit.
 - End to end with the fake `pi` from the dream tests: the check passes, fails once, fails twice;
   leave and commit for a worktree and a copy; the idea file and outcome events after each.
-- Settings: the `builder` submenu saves a nested section.
+- Settings: the `builder` submenu saves a nested section; `builder.extensions` resolves an
+  installed package from the agent dir, installs another once into the cache, and passes paths
+  and built-ins through.
 
 ## Build order
 
@@ -157,7 +178,7 @@ Each step passes `npm run check` on its own.
 3. `prepareCheckout` for a worktree.
 4. The copy: `original/`, `checkout/`, `change.diff`, Apply and Restore, also in `/dream-ideas`.
 5. The builder guard.
-6. The `builder` settings section and its submenu.
+6. The `builder` settings section and its submenu, and resolving `builder.extensions`.
 7. `spawnWorker` takes its tools, guard, environment and working directory from the caller; the
    dream does not change.
 8. The build run: lock, worker, check, two rounds, leave or commit, the build folder, the idea
@@ -168,6 +189,5 @@ Each step passes `npm run check` on its own.
 
 - The idle trigger, duplicate detection and merge proposals.
 - Upstream ideas: drafts and local workarounds.
-- The worker committing on its own (stage B).
 - `git clone`, for an owned target without a local checkout; no such target exists yet.
 - A tool that lets a regular session ask for a checkout.

@@ -8,7 +8,7 @@ import { createDreamExtension } from "../src/extension.ts";
 import type { FuzzyPicker } from "../src/pick.ts";
 import { choose, type Dialog, fakeCtx, fakePi, KEY, PLAIN_THEME, type Responder, tempRoot, writePlanWorker } from "./helpers.ts";
 
-function setup(existing?: Record<string, unknown>) {
+function setup(existing?: Record<string, unknown>, piSettings: Record<string, unknown> = {}) {
 	const root = tempRoot();
 	const agentDir = join(root, "agent");
 	const file = join(agentDir, "dreams", "settings.json");
@@ -19,7 +19,7 @@ function setup(existing?: Record<string, unknown>) {
 	const env = { PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writePlanWorker(root)}`, FAKE_MODELS: "test model" };
 	const options = { agentDir, home: root, hostname: "mc-fel", env };
 	const open = async (respond: Responder[], subcommand = "config") => {
-		const pi = fakePi();
+		const pi = fakePi({ settings: piSettings });
 		createDreamExtension(options).extension(pi.api);
 		const session = fakeCtx({ cwd: root, respond });
 		await pi.command("dream", subcommand, session.ctx);
@@ -180,4 +180,101 @@ test("the settings menu filters as you type, with the folders shown above the se
 	assert.ok(rows.includes("→ keepRuns: 10 (default)"));
 	assert.ok(!rows.some((r) => r.startsWith("model:")));
 	assert.match(session.notifications.at(-1)?.message ?? "", /settings not changed/);
+});
+
+const options = (d: Dialog) => (d as Extract<Dialog, { method: "select" }>).options;
+
+test("the builder has its own menu; its changes go into settings.json with the main menu's Save", async () => {
+	const t = setup();
+	const s = await t.open([
+		(d) => {
+			assert.ok(options(d).includes("builder: defaults (opens its own menu)"), options(d).join(" | "));
+			return choose("builder:")(d);
+		},
+		(d) => {
+			assert.deepEqual(options(d), [
+				"model: the session's model (default)",
+				"thinking: pi's default (default)",
+				"extensions: none (default)",
+				"contextFiles: none (default)",
+				"bash: true (default)",
+				"git: read (default)",
+				"gh: false (default)",
+				"finish: leave (default)",
+				"checks: none (default)",
+				"timeoutMinutes: 30 (default)",
+				"Back",
+			]);
+			return choose("git:")(d);
+		},
+		(d) => {
+			assert.deepEqual(options(d), ["Reset to default (read)", "read", "full"]);
+			return "full";
+		},
+		choose("gh:"),
+		choose("true"),
+		choose("bash:"),
+		choose("true"),
+		choose("finish:"),
+		choose("commit"),
+		choose("checks:"),
+		(d) => (assert.equal(d.method, "editor"), "{ not json"),
+		(d) => (assert.equal(d.method, "editor"), '{ "~/src/repo": "make test" }'),
+		choose("Back"),
+		(d) => {
+			assert.ok(options(d).includes("builder: 4 changed (opens its own menu)"), options(d).join(" | "));
+			return choose("Save")(d);
+		},
+	]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /checks must be a JSON object of folder to command/);
+	assert.deepEqual(t.saved(), { builder: { git: "full", gh: true, finish: "commit", checks: { "~/src/repo": "make test" } } });
+	assert.deepEqual(loadConfig(t.options).config.builder, {
+		extensions: [],
+		contextFiles: [],
+		bash: true,
+		git: "full",
+		gh: true,
+		finish: "commit",
+		checks: { [join(t.root, "src", "repo")]: "make test" },
+		timeoutMinutes: 30,
+	});
+});
+
+test("builder.extensions offers pi's packages, the built-ins and discovered extensions, and takes a source as typed", async () => {
+	const t = setup({}, { packages: ["npm:@gwynnnplaine/pi-github", { source: "git:github.com/o/r" }] });
+	mkdirSync(join(t.options.agentDir, "extensions"), { recursive: true });
+	writeFileSync(join(t.options.agentDir, "extensions", "guard.ts"), "export default () => {};");
+	const s = await t.open([
+		choose("builder:"),
+		choose("extensions:"),
+		(d) => {
+			assert.deepEqual(options(d), [
+				"Reset to default (none)",
+				"[ ] npm:@gwynnnplaine/pi-github",
+				"[ ] git:github.com/o/r",
+				"[ ] builtin:mcp",
+				"[ ] builtin:codemode",
+				"[ ] ~/agent/extensions/guard.ts",
+				"Add a package source or path…",
+				"Done",
+			]);
+			return "[ ] npm:@gwynnnplaine/pi-github";
+		},
+		choose("[ ] builtin:mcp"),
+		choose("Add a package source"),
+		(d) => (assert.equal(d.method, "input"), "npm:pi-lens"),
+		choose("Add a package source"),
+		(d) => (assert.equal(d.method, "input"), "~/missing.ts"),
+		choose("Done"),
+		choose("Back"),
+		choose("Save"),
+	]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /~\/missing\.ts does not exist/);
+	assert.deepEqual(t.saved(), { builder: { extensions: ["npm:@gwynnnplaine/pi-github", "builtin:mcp", "npm:pi-lens"] } });
+});
+
+test("resetting every builder value drops the builder section", async () => {
+	const t = setup({ builder: { gh: true } });
+	await t.open([choose("builder:"), choose("gh:"), choose("Reset to default"), choose("Back"), choose("Save")]);
+	assert.deepEqual(t.saved(), {});
 });
