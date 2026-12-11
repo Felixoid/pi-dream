@@ -1,5 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { createWriteStream, existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,13 +23,11 @@ import { appendOutcome, candidateKind, readOutcomes, renderOutcomes } from "./ou
 import { type ContextFile, digestPrompt, digestTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
 import { createRunFolder, findSecret, prepareTranscript, type Transcript } from "./transcripts.ts";
-import { extensionArgs, workerCommand } from "./worker-models.ts";
+import { spawnPi, type Worker, type WorkerOptions, type WorkerResult } from "./worker.ts";
 
 const GUARD = fileURLToPath(new URL("./guard.ts", import.meta.url));
 export const VERBATIM_WORDS = 12;
 const MAX_CANDIDATE_BYTES = 64 * 1024;
-/** How long a worker gets between SIGTERM and SIGKILL. */
-const KILL_GRACE_MS = 5000;
 /** Run folder content that holds session text or copies of the shared memory; deleted once a run ends. */
 const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected", "ideas", "context", "digests", "coverage.jsonl"];
 /** Memory folders the worker gets a copy of. */
@@ -224,29 +221,6 @@ export async function acquireDreamLock(dreamDir: string): Promise<(() => Promise
 	throw new Error(`could not take ${file}`);
 }
 
-export interface WorkerResult {
-	code: number | null;
-	signal: NodeJS.Signals | null;
-	cancelled: boolean;
-	timedOut: boolean;
-	error?: string;
-	log: string;
-}
-
-export interface Worker {
-	done: Promise<WorkerResult>;
-	cancel(): void;
-}
-
-export interface WorkerOptions {
-	/** Loaded with `-e` before the guard. */
-	extensions: readonly string[];
-	model?: string;
-	thinking?: string;
-	env: Record<string, string | undefined>;
-	timeoutMs: number;
-}
-
 /** One worker process: its prompt, task, the only folder it may write, and where its output goes. */
 interface WorkerSpec {
 	runDir: string;
@@ -257,76 +231,16 @@ interface WorkerSpec {
 	phase: "digest" | "synthesis";
 }
 
+/** A dream worker reads only its run folder and writes only its output folder; the guard holds it to that. */
 function spawnWorker(spec: WorkerSpec, options: WorkerOptions): Worker {
-	const { command, prefix } = workerCommand(options.env);
-	const args = [
-		...prefix,
-		"--no-session",
-		"--no-extensions",
-		"--no-skills",
-		"--no-prompt-templates",
-		"--no-context-files",
-		"--tools",
-		"read,grep,find,ls,write",
-		...extensionArgs(options.extensions),
-		"-e",
-		GUARD,
-		"--append-system-prompt",
-		spec.prompt,
-		...(options.model ? ["--model", options.model] : []),
-		...(options.thinking ? ["--thinking", options.thinking] : []),
-		"--print",
-		spec.task,
-	];
-	const log = spec.log;
-	const logStream = createWriteStream(log, { mode: 0o600 });
-	let cancelled = false;
-	let timedOut = false;
-	let child: ChildProcess | undefined;
-	let killTimer: NodeJS.Timeout | undefined;
-	const stop = () => {
-		if (!child || child.exitCode !== null || cancelled) return;
-		cancelled = true;
-		child.kill("SIGTERM");
-		killTimer = setTimeout(() => child?.kill("SIGKILL"), KILL_GRACE_MS);
-		killTimer.unref();
+	const env = {
+		PI_DREAM_WORKER: "1",
+		PI_DREAM_PHASE: spec.phase,
+		PI_DREAM_RUN: spec.runDir,
+		PI_DREAM_OUT: spec.outDir,
+		PI_DREAM_COVERAGE: join(spec.runDir, "coverage.jsonl"),
 	};
-	const timeout = setTimeout(() => {
-		timedOut = true;
-		stop();
-	}, options.timeoutMs);
-	timeout.unref();
-	const done = new Promise<WorkerResult>((resolve) => {
-		let spawnError: string | undefined;
-		child = spawn(command, args, {
-			cwd: spec.runDir,
-			stdio: ["ignore", "pipe", "pipe"],
-			env: {
-				...process.env,
-				...options.env,
-				PI_DREAM_WORKER: "1",
-				PI_DREAM_PHASE: spec.phase,
-				PI_DREAM_RUN: spec.runDir,
-				PI_DREAM_OUT: spec.outDir,
-				PI_DREAM_COVERAGE: join(spec.runDir, "coverage.jsonl"),
-			},
-		});
-		child.stdout?.pipe(logStream, { end: false });
-		child.stderr?.pipe(logStream, { end: false });
-		child.on("error", (error) => {
-			spawnError = error.message;
-		});
-		child.on("close", (code, signal) => {
-			clearTimeout(timeout);
-			if (killTimer) clearTimeout(killTimer);
-			logStream.end(() => {
-				const result: WorkerResult = { code, signal, cancelled, timedOut, log };
-				if (spawnError) result.error = spawnError;
-				resolve(result);
-			});
-		});
-	});
-	return { done, cancel: stop };
+	return spawnPi({ cwd: spec.runDir, tools: "read,grep,find,ls,write", guard: GUARD, prompt: spec.prompt, task: spec.task, log: spec.log, env }, options);
 }
 
 export interface DreamResult extends WorkerResult {
