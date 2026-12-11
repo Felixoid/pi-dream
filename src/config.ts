@@ -65,6 +65,13 @@ export function shortHost(name: string): string {
 	return (name.split(".")[0] ?? name).replace(/[^A-Za-z0-9_-]/g, "-") || "host";
 }
 
+/** The user's standing rules in pi's agent dir, in the order pi looks for them. */
+const RULES_FILES = ["AGENTS.md", "CLAUDE.md"];
+
+export function rulesFile(agentDir: string): string | undefined {
+	return RULES_FILES.map((name) => join(agentDir, name)).find((path) => existsSync(path));
+}
+
 export function isThinkingLevel(value: unknown): value is ThinkingLevel {
 	return THINKING_LEVELS.includes(value as ThinkingLevel);
 }

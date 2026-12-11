@@ -33,12 +33,12 @@ function tilde(path: string, home: string): string {
 }
 
 /** pi's own rule for a package source that names a local path rather than npm, git or a URL. */
-function isLocalSource(source: string): boolean {
+export function isLocalSource(source: string): boolean {
 	return !/^(npm|git|github|http|https|ssh|builtin):/.test(source.trim());
 }
 
 /** `npm:@scope/name@1.2` -> `@scope/name`. */
-function npmName(source: string): string | undefined {
+export function npmName(source: string): string | undefined {
 	const spec = /^npm:(.+)$/.exec(source.trim())?.[1];
 	return spec?.replace(/(.)@.*$/, "$1");
 }

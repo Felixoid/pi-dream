@@ -3,7 +3,7 @@ import { createWriteStream, existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { DreamConfig } from "./config.ts";
+import { type DreamConfig, rulesFile } from "./config.ts";
 import { type NoteText, readNoteFile, writeAtomic, writeUnique } from "./files.ts";
 import {
 	type Candidate,
@@ -35,8 +35,6 @@ const KILL_GRACE_MS = 5000;
 const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected", "ideas", "context", "digests", "coverage.jsonl"];
 /** Memory folders the worker gets a copy of. */
 const MEMORY_COPIES = ["notes", "candidates", "rejected", "ideas"];
-/** The user's standing rules in pi's agent dir, in the order pi looks for them. */
-const CONTEXT_FILES = ["AGENTS.md", "CLAUDE.md"];
 /** A transcript counts as read in full when the worker saw at least this share of its lines. */
 const FULL_READ = 0.95;
 /** How many recent outcome events the worker's summary covers. */
@@ -117,7 +115,7 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 		for (const dir of MEMORY_COPIES) await copyNotes(join(config.memoryRoot, dir), join(run.dir, dir));
 		const context: ContextFile[] = [];
 		await mkdir(join(run.dir, "context"));
-		const rules = CONTEXT_FILES.map((name) => join(config.agentDir, name)).find((path) => existsSync(path));
+		const rules = rulesFile(config.agentDir);
 		if (rules) {
 			await copyFile(rules, join(run.dir, "context", "AGENTS.md"));
 			context.push({ file: "context/AGENTS.md", about: "the user's standing rules, loaded in every session" });
