@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { digestPrompt, workerPrompt } from "../src/prompt.ts";
+import { builderPrompt, builderRetryTask, digestPrompt, workerPrompt } from "../src/prompt.ts";
 
 test("the worker prompt keeps its safety and quality rules", () => {
 	const prompt = workerPrompt({ runDir: "/run", outDir: "/run/out", host: "mc-fel", today: "2026-12-04", verbatimWords: 12, transcripts: [], context: [{ file: "context/AGENTS.md", about: "the user's standing rules, loaded in every session" }] });
@@ -56,4 +56,67 @@ test("the digest prompt asks for a full read and one digest per transcript", () 
 		["no secrets", /Never\s+write secrets/],
 	];
 	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);
+});
+
+const BUILD = {
+	title: "revise skill work-report",
+	body: "## Problem\nClaims go unchecked.\n## Change\nVerify sources.\n## Check\nFewer wrong claims.\n",
+	checkout: "/dreams/builds/b-1/checkout",
+	target: "skills/work-report/SKILL.md",
+	contextFiles: [],
+	related: [],
+};
+
+test("a builder in a worktree with git read is told not to commit, and what pi-dream does with its change", () => {
+	const prompt = builderPrompt({ ...BUILD, kind: "worktree", check: "npm test", bash: true, git: "read", gh: false, finish: "leave" });
+	const rules: Array<[string, RegExp]> = [
+		["build without approval", /Build it now: do not\nplan for approval or ask questions/],
+		["checkout and target", /Your working directory is the checkout \/dreams\/builds\/b-1\/checkout\.[\s\S]*The file the idea changes is skills\/work-report\/SKILL\.md\./],
+		["read-only git", /git is read-only for you: status, diff, log, show, grep, ls-files, blame and rev-parse; anything else is refused\. Do not commit\./],
+		["leave", /pi-dream leaves what you do not commit for the user to review\./],
+		["gh refused", /gh is refused\./],
+		["the check counts", /pi-dream runs `npm test` in the checkout; only its result counts/],
+		["run the check, set up, leave clean", /Run `npm test` yourself before you finish\. Set up whatever the change needs to run, such as dependencies, and leave the checkout clean/],
+		["tests", /add or update a test for the behavior you change/],
+		["the idea", /## The idea: revise skill work-report\n\n## Problem\nClaims go unchecked\./],
+		["commit message last", /The last section is\n"## Commit message"/],
+	];
+	for (const [name, pattern] of rules) assert.match(prompt, pattern, name);
+	assert.doesNotMatch(prompt, /Other open ideas|The repository's rules|notes for builders/);
+});
+
+test("git full, gh and finish commit lift their limits; without bash or a check the builder hears so", () => {
+	const prompt = builderPrompt({ ...BUILD, kind: "worktree", bash: false, git: "full", gh: true, finish: "commit" });
+	assert.match(prompt, /You may run any git command and commit on the build branch\. Push only when the idea asks for it\./);
+	assert.match(prompt, /After a passing check pi-dream commits whatever you leave uncommitted, with your commit message\./);
+	assert.match(prompt, /gh is allowed; post or open anything only when the idea asks for it\./);
+	assert.match(prompt, /This target has no check command; say in your reply how you checked the change\. You have no bash/);
+	assert.doesNotMatch(prompt, /yourself before you finish/);
+});
+
+test("a copy builder leaves the live files alone; repository rules, the user's notes and related ideas are inlined", () => {
+	const prompt = builderPrompt({
+		...BUILD,
+		kind: "copy",
+		bash: true,
+		git: "read",
+		gh: false,
+		finish: "commit",
+		repoRules: { file: "AGENTS.md", text: "Run make before committing.\n" },
+		contextFiles: [{ file: "/home/u/builder.md", text: "Prefer short functions.\n" }],
+		related: [{ title: "revise skill work-report", body: "## Problem\nDates are wrong.\n" }],
+	});
+	assert.match(prompt, /a copy of the live files, without git\. pi-dream compares it with its backup to find your change, so do not touch the live files\. After a passing check pi-dream applies it to the live files\./);
+	assert.doesNotMatch(prompt, /git is read-only|worktree/);
+	assert.match(prompt, /## Other open ideas for the same target\n\nSettle them too when the same change does, and say which in your reply\.\n\n### revise skill work-report\n\n## Problem\nDates are wrong\.\n/);
+	assert.match(prompt, /## The repository's rules \(AGENTS\.md\)\n\nRun make before committing\.\n/);
+	assert.match(prompt, /## The user's notes for builders \(\/home\/u\/builder\.md\)\n\nPrefer short functions\.\n/);
+	assert.match(builderPrompt({ ...BUILD, kind: "copy", bash: true, git: "read", gh: false, finish: "leave" }), /The user applies it after review\./);
+});
+
+test("the retry task gives the failing check's output and where the full log is", () => {
+	assert.equal(
+		builderRetryTask("npm test", "not ok 1 - parses\n", "/b/check-1.log"),
+		"Your first round's changes are in the checkout, but the check `npm test` failed. The last lines of its output:\n\n```\nnot ok 1 - parses\n```\n\nThe full output is in /b/check-1.log. Fix the cause, then reply as your pi-dream builder instructions say.",
+	);
 });
