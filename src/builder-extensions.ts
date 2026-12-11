@@ -1,7 +1,12 @@
-import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, openSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { isPackageSource } from "./config.ts";
+import { workerCommand } from "./worker-models.ts";
+
+const INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 /** Shared by every build, under the dream dir, so pi's own settings never change. */
 export const EXTENSION_CACHE = "extensions";
@@ -30,6 +35,57 @@ export function piInstallers(dirs: { agentDir: string; dreamDir: string; cwd: st
 			agentDir: join(dirs.dreamDir, EXTENSION_CACHE),
 			settingsManager: SettingsManager.inMemory(npmCommand ? { npmCommand } : {}),
 		}),
+	};
+}
+
+/** Gives the cache the user's npmCommand, so `pi install` there and the lookup here use the same package manager. */
+async function seedCacheSettings(cacheDir: string, npmCommand: string[] | undefined): Promise<void> {
+	if (!npmCommand) return;
+	const file = join(cacheDir, "settings.json");
+	const current = JSON.parse(await readFile(file, "utf8").catch(() => "{}")) as Record<string, unknown>;
+	await mkdir(cacheDir, { recursive: true });
+	await writeFile(file, `${JSON.stringify({ ...current, npmCommand }, null, 2)}\n`);
+}
+
+/**
+ * `pi install <source>` with the cache as its agent dir, in a child process: pi runs npm with
+ * inherited output, which in the parent would draw over pi's screen.
+ */
+async function installInChild(source: string, cacheDir: string, env: Record<string, string | undefined>, log: string): Promise<void> {
+	const { command, prefix } = workerCommand(env);
+	const fd = openSync(log, "a", 0o600);
+	try {
+		await new Promise<void>((resolve, reject) => {
+			const child = spawn(command, [...prefix, "install", source], {
+				// Outside any project, so no project settings take part.
+				cwd: cacheDir,
+				stdio: ["ignore", fd, fd],
+				env: { ...process.env, ...env, PI_CODING_AGENT_DIR: cacheDir },
+				timeout: INSTALL_TIMEOUT_MS,
+			});
+			child.on("error", reject);
+			child.on("close", (code, signal) => (code === 0 ? resolve() : reject(new Error(`pi install exited with ${code ?? signal}; see ${log}`))));
+		});
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** pi's installers for a build: the cache installs in a child process whose output goes to the build's log. */
+export function buildInstallers(dirs: { agentDir: string; dreamDir: string; cwd: string }, env: Record<string, string | undefined>, log: string): Installers {
+	const { user, cache } = piInstallers(dirs);
+	const cacheDir = join(dirs.dreamDir, EXTENSION_CACHE);
+	const npmCommand = SettingsManager.create(dirs.cwd, dirs.agentDir).getNpmCommand();
+	return {
+		user,
+		cache: {
+			getInstalledPath: (source, scope) => cache.getInstalledPath(source, scope),
+			install: async (source) => {
+				await mkdir(cacheDir, { recursive: true });
+				await seedCacheSettings(cacheDir, npmCommand);
+				await installInChild(source, cacheDir, env, log);
+			},
+		},
 	};
 }
 

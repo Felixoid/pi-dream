@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Installers, type PackageInstaller, piInstallers, resolveBuilderExtensions } from "../src/builder-extensions.ts";
+import { buildInstallers, type Installers, type PackageInstaller, piInstallers, resolveBuilderExtensions } from "../src/builder-extensions.ts";
 import { tempRoot } from "./helpers.ts";
 
 /** A package as pi installs it for the user: <agent dir>/npm/node_modules/<name>. */
@@ -58,4 +58,40 @@ test("built-ins and paths are passed as they are; a missing path or a failed ins
 	assert.deepEqual(await resolveBuilderExtensions(["builtin:mcp", guard], installers), { ok: true, paths: ["builtin:mcp", guard] });
 	assert.deepEqual(await resolveBuilderExtensions([join(root, "missing.ts")], installers), { ok: false, error: `builder extension ${root}/missing.ts does not exist` });
 	assert.deepEqual(await resolveBuilderExtensions(["npm:no-such-package"], installers), { ok: false, error: "could not install builder extension npm:no-such-package: npm ERR! 404" });
+});
+
+/** A stand-in for `pi install`: prints its agent dir's settings and creates the package's folder there; `npm:broken` fails. */
+function writeFakeInstaller(dir: string): string {
+	const path = join(dir, "fake-install.mjs");
+	writeFileSync(
+		path,
+		`import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+const [verb, source] = process.argv.slice(2);
+const agentDir = process.env.PI_CODING_AGENT_DIR;
+console.log("fake " + verb + " " + source + " in " + agentDir + " with " + readFileSync(join(agentDir, "settings.json"), "utf8").trim());
+if (source === "npm:broken") process.exit(3);
+mkdirSync(join(agentDir, "npm", "node_modules", source.slice(4)), { recursive: true });
+`,
+	);
+	return path;
+}
+
+test("a build installs into the cache with pi install in a child process, writing its output to the log", async () => {
+	const root = realpathSync(tempRoot());
+	const agentDir = join(root, "agent");
+	const dreamDir = join(root, "dreams");
+	mkdirSync(agentDir, { recursive: true });
+	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ npmCommand: ["pnpm"] }));
+	const log = join(root, "install.log");
+	const env = { PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writeFakeInstaller(root)}` };
+	const installers = buildInstallers({ agentDir, dreamDir, cwd: root }, env, log);
+	const cacheDir = join(dreamDir, "extensions");
+	assert.deepEqual(await resolveBuilderExtensions(["npm:pi-lens"], installers), { ok: true, paths: [join(cacheDir, "npm", "node_modules", "pi-lens")] });
+	const settings = JSON.stringify({ npmCommand: ["pnpm"] }, null, 2);
+	assert.equal(readFileSync(log, "utf8"), `fake install npm:pi-lens in ${cacheDir} with ${settings}\n`);
+	const failed = await resolveBuilderExtensions(["npm:broken"], installers);
+	assert.deepEqual(failed, { ok: false, error: `could not install builder extension npm:broken: pi install exited with 3; see ${log}` });
+	assert.match(readFileSync(log, "utf8"), /fake install npm:broken in /);
+	assert.equal(readFileSync(join(agentDir, "settings.json"), "utf8"), JSON.stringify({ npmCommand: ["pnpm"] }), "the user's settings stay as they were");
 });
