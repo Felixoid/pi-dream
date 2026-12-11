@@ -90,3 +90,34 @@ test("a worker past its time limit is stopped and reports it; cancel stops one t
 	const cancelled = await worker.done;
 	assert.deepEqual({ timedOut: cancelled.timedOut, cancelled: cancelled.cancelled, signal: cancelled.signal }, { timedOut: false, cancelled: true, signal: "SIGTERM" });
 });
+
+test("in JSON mode the worker reads pi's events, keeps the last assistant text as the reply, and logs stderr apart", async () => {
+	const t = setup();
+	const script = join(t.root, "fake-json.mjs");
+	writeFileSync(
+		script,
+		[
+			"const out = (o) => JSON.stringify(o) + '\\n';",
+			"const tool = out({ type: 'tool_execution_start', toolName: 'edit', args: { path: 'AGENTS.md' } });",
+			"process.stdout.write(tool.slice(0, 10));",
+			"setTimeout(() => {",
+			"  process.stdout.write(tool.slice(10));",
+			"  process.stdout.write(out({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'first' }] } }));",
+			"  process.stdout.write(out({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'Done.\\u2028' }, { type: 'toolCall' }, { type: 'text', text: ' Bye.' }] } }));",
+			"  process.stdout.write('not json\\n');",
+			"  process.stderr.write('a warning\\n');",
+			"  console.log(JSON.stringify({ type: 'args', args: process.argv.slice(2) }));",
+			"}, 50);",
+		].join("\n"),
+	);
+	const events: unknown[] = [];
+	const launch = { ...t.launch, json: { stderrLog: join(t.root, "worker.stderr.log"), onEvent: (e: unknown) => events.push(e) } };
+	const result = await spawnPi(launch, { ...t.options, env: { PI_DREAM_WORKER_COMMAND: `${process.execPath} ${script}` } }).done;
+	assert.equal(result.reply, "Done.\u2028 Bye.");
+	assert.deepEqual(events.slice(0, 3).map((e) => (e as { type: string }).type), ["tool_execution_start", "message_end", "message_end"]);
+	const args = (events[3] as { args: string[] }).args;
+	assert.deepEqual(args.slice(args.indexOf("--mode"), args.indexOf("--mode") + 2), ["--mode", "json"]);
+	assert.ok(!args.includes("--print"));
+	assert.equal(readFileSync(join(t.root, "worker.stderr.log"), "utf8"), "a warning\n");
+	assert.match(readFileSync(t.launch.log, "utf8"), /^\{"type":"tool_execution_start".*\nnot json\n/s);
+});

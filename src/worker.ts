@@ -12,6 +12,17 @@ export interface WorkerResult {
 	timedOut: boolean;
 	error?: string;
 	log: string;
+	/** In JSON mode: the text of the last assistant message. */
+	reply?: string;
+}
+
+/** One record of pi's `--mode json` stream (docs/json.md). */
+export type PiEvent = Record<string, unknown> & { type?: unknown };
+
+/** pi's `--mode json` instead of `--print`: events go to the log, stderr apart, each event to the callback. */
+export interface JsonOutput {
+	stderrLog: string;
+	onEvent?: (event: PiEvent) => void;
 }
 
 export interface Worker {
@@ -44,6 +55,40 @@ export interface PiLaunch {
 	log: string;
 	/** Added to the environment, for the guard. */
 	env: Record<string, string>;
+	json?: JsonOutput;
+}
+
+/** The text of an assistant `message_end`, or undefined for any other event. */
+function assistantText(event: PiEvent): string | undefined {
+	if (event.type !== "message_end") return undefined;
+	const message = event.message as { role?: unknown; content?: unknown } | undefined;
+	if (message?.role !== "assistant" || !Array.isArray(message.content)) return undefined;
+	return message.content
+		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string")
+		.map((block) => block.text)
+		.join("");
+}
+
+/** Splits stdout into JSONL records on LF only, as docs/json.md requires; readline would also split on U+2028. */
+function readEvents(stream: NodeJS.ReadableStream, onEvent: (event: PiEvent) => void): void {
+	let buffer = "";
+	stream.setEncoding("utf8");
+	stream.on("data", (chunk: string) => {
+		buffer += chunk;
+		let newline = buffer.indexOf("\n");
+		while (newline >= 0) {
+			const line = buffer.slice(0, newline).replace(/\r$/, "");
+			buffer = buffer.slice(newline + 1);
+			if (line.trim()) {
+				try {
+					onEvent(JSON.parse(line) as PiEvent);
+				} catch {
+					// Not a record; the raw log still has it.
+				}
+			}
+			newline = buffer.indexOf("\n");
+		}
+	});
 }
 
 /** One headless pi process without the user's extensions, skills, templates or context files; its output goes to the log. */
@@ -66,11 +111,13 @@ export function spawnPi(launch: PiLaunch, options: WorkerOptions): Worker {
 		launch.prompt,
 		...(options.model ? ["--model", options.model] : []),
 		...(options.thinking ? ["--thinking", options.thinking] : []),
-		"--print",
+		...(launch.json ? ["--mode", "json"] : ["--print"]),
 		launch.task,
 	];
 	const log = launch.log;
 	const logStream = createWriteStream(log, { mode: 0o600 });
+	const stderrStream = launch.json ? createWriteStream(launch.json.stderrLog, { mode: 0o600 }) : logStream;
+	let reply: string | undefined;
 	let cancelled = false;
 	let timedOut = false;
 	let child: ChildProcess | undefined;
@@ -95,16 +142,25 @@ export function spawnPi(launch: PiLaunch, options: WorkerOptions): Worker {
 			env: { ...process.env, ...options.env, ...launch.env },
 		});
 		child.stdout?.pipe(logStream, { end: false });
-		child.stderr?.pipe(logStream, { end: false });
+		child.stderr?.pipe(stderrStream, { end: false });
+		if (launch.json && child.stdout) {
+			const onEvent = launch.json.onEvent;
+			readEvents(child.stdout, (event) => {
+				reply = assistantText(event) ?? reply;
+				onEvent?.(event);
+			});
+		}
 		child.on("error", (error) => {
 			spawnError = error.message;
 		});
 		child.on("close", (code, signal) => {
 			clearTimeout(timeout);
 			if (killTimer) clearTimeout(killTimer);
+			if (stderrStream !== logStream) stderrStream.end();
 			logStream.end(() => {
 				const result: WorkerResult = { code, signal, cancelled, timedOut, log };
 				if (spawnError) result.error = spawnError;
+				if (reply !== undefined) result.reply = reply;
 				resolve(result);
 			});
 		});
