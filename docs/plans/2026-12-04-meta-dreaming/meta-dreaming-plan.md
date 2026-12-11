@@ -182,8 +182,10 @@ The outcome log is the evidence for each step: built, accepted unedited, edited,
 
 In order; each is small unless marked.
 
-1. Still untested with real data: editing a candidate before approving (the `edits` field), and a
-   candidate dropped at filing. Check the log when either happens.
+1. Done 2026-12-11, in a sandbox dream over real sessions: an edit before approval logs
+   `edits: ["body reworded"]`, and candidates over `maxCandidatesPerDream` log one filing drop
+   each. That run found the over-the-limit drop logging `kind: unknown`; it now reads the file
+   first and logs the candidate's kind and action.
 2. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree or
    a copy. Steps 1 to 8 are done; step 9, the `/dream-build` command, is next. Start at "Status" in
    [builder-design.md](builder-design.md).

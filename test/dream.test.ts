@@ -336,6 +336,8 @@ test("hardening: at most maxCandidatesPerDream candidates are filed; the rest ar
 	await t.run();
 	assert.deepEqual(t.candidates(), ["2026-12-02-a.md", "2026-12-02-b.md"]);
 	assert.match(t.messages(), /c\.md: over the limit of 2 candidates per dream/);
+	const events = readFileSync(join(t.memoryRoot, "outcomes", "mc-fel.jsonl"), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l) as unknown);
+	assert.deepEqual(events, [{ date: "2026-12-02", source: "filing", outcome: "dropped", kind: "core", action: "new", subject: "c", reason: "over the limit of 2 candidates per dream" }]);
 });
 
 test("hardening: a finished run keeps only its record, and old runs beyond keepRuns are deleted", async () => {

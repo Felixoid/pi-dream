@@ -536,12 +536,12 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 		await record({ outcome: "dropped", ...known, subject: slugify(stripDatePrefix(name)), reason });
 	};
 	for (const name of names) {
-		if (result.filed.length >= config.maxCandidatesPerDream) {
-			await drop(name, `over the limit of ${config.maxCandidatesPerDream} candidates per dream`);
-			continue;
-		}
 		const slug = slugify(stripDatePrefix(name));
 		const raw = await readFile(join(plan.outDir, name), "utf8").catch((error: Error) => error);
+		if (result.filed.length >= config.maxCandidatesPerDream) {
+			await drop(name, `over the limit of ${config.maxCandidatesPerDream} candidates per dream`, raw instanceof Error ? undefined : raw);
+			continue;
+		}
 		const outcome = raw instanceof Error ? `could not be read: ${raw.message}` : await validate(raw, slug, ctx);
 		if (typeof outcome === "string") {
 			await drop(name, outcome, raw instanceof Error ? undefined : raw);
