@@ -139,7 +139,8 @@ export async function runIdeas(ctx: ExtensionContext, memoryRoot: string, today:
 
 export const CHANGED_ELSEWHERE = (rel: string) => `pi-dream: ${rel} changed elsewhere; showing the ideas again.`;
 
-async function openIdea(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry, related: readonly IdeaEntry[]): Promise<"in editor" | undefined> {
+/** An open idea's dialog: put a work prompt in the editor, mark it done, drop it, or go back. */
+export async function openIdea(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry, related: readonly IdeaEntry[]): Promise<"in editor" | undefined> {
 	const action = await ctx.ui.select(`${ideaTitle(entry.file.idea)}\n\n${entry.file.idea.body.trimEnd()}`, [WORK, DONE, DROP, BACK]);
 	if (action === undefined || action === BACK) return undefined;
 	if (action === WORK) {

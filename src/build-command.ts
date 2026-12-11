@@ -9,7 +9,7 @@ import { reviewBuild, type ReviewOptions } from "./build-review.ts";
 import { type BuildResult, type BuildRun, reviseBuild, startBuild } from "./build.ts";
 import { freeBranch, useCheckout } from "./checkout.ts";
 import { type DreamConfig, isPackageSource, isThinkingLevel } from "./config.ts";
-import { type IdeaEntry, type IdeaStore, listIdeas, relatedIdeas } from "./ideas.ts";
+import { type IdeaEntry, type IdeaStore, listIdeas, openIdea, relatedIdeas } from "./ideas.ts";
 import { localDate } from "./dream.ts";
 import { acquireBuildLock } from "./lock.ts";
 import { git } from "./project.ts";
@@ -277,7 +277,22 @@ const backToList = (action: () => Promise<void>) => async () => {
 	return false;
 };
 
-/** The running build, the built ideas waiting for review, the ideas that can be built, and closed builds still on disk. */
+/** What the user can do with an open idea the builder does not build. */
+function refusedLabel(entry: IdeaEntry, reason: string): string {
+	const title = `${ideaTitle(entry.file.idea)} (${entry.rel})`;
+	return entry.file.idea.upstream ? `◌ upstream: ${title}: draft an issue or PR` : `◌ cannot build: ${title}: ${reason}`;
+}
+
+/** The list's title: how many ideas are in each group, groups without any left out. */
+function listTitle(counts: Array<[number, string]>): string {
+	const parts = counts.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`);
+	return `pi-dream builds: ${parts.join(", ")}`;
+}
+
+/**
+ * Every idea a build touches: the running build, built ideas waiting for review, ideas the builder can
+ * build, open ideas it does not build with what to do instead, and closed builds still on disk.
+ */
 async function showBuilds(ctx: ExtensionContext, args: BuildArgs, deps: BuildCommandDeps, ideas: IdeaEntry[], updates: () => string[] | undefined): Promise<void> {
 	const open = ideas.filter((i) => i.file.status === "open");
 	const { buildable, refused } = await sortIdeas(open, await deps.sources());
@@ -285,22 +300,33 @@ async function showBuilds(ctx: ExtensionContext, args: BuildArgs, deps: BuildCom
 		const { ideas: current } = await listIdeas(deps.config.memoryRoot);
 		const built = current.filter((i) => i.file.status === "built" && i.file.build);
 		const done = current.filter((i) => i.file.status === "done" && i.file.build && existsSync(i.file.build.folder));
-		const stillOpen = new Set(current.filter((i) => i.file.status === "open").map((i) => i.rel));
+		const currentOpen = new Map(current.filter((i) => i.file.status === "open").map((i) => [i.rel, i]));
+		const toBuild = buildable.filter((b) => currentOpen.has(b.entry.rel));
+		const notBuilt = refused.flatMap((r) => {
+			const entry = currentOpen.get(r.entry.rel);
+			return entry ? [{ entry, reason: r.reason }] : [];
+		});
+		const upstream = notBuilt.filter((r) => r.entry.file.idea.upstream).length;
 		const running = deps.running();
 		const items: ListItem[] = [
 			...(running ? [{ label: `▶ building ${running.progress.line()}`, open: backToList(() => runningMenu(ctx, running)) }] : []),
 			...built.map((e) => ({ label: `● built: ${ideaTitle(e.file.idea)} (${e.rel}), check ${e.file.build?.check}`, open: backToList(() => openReview(ctx, e, deps)) })),
-			...buildable
-				.filter((b) => stillOpen.has(b.entry.rel))
-				.map((b) => ({ label: `○ build: ${ideaTitle(b.entry.file.idea)} (${b.entry.rel}) → ${where(b)}`, open: async () => startNew(ctx, args, deps, b, open, updates) })),
+			...toBuild.map((b) => ({ label: `○ build: ${ideaTitle(b.entry.file.idea)} (${b.entry.rel}) → ${where(b)}`, open: async () => startNew(ctx, args, deps, b, open, updates) })),
+			...notBuilt.map(({ entry, reason }) => ({
+				label: refusedLabel(entry, reason),
+				open: async () => (await openIdea(ctx, storeOf(deps), entry, relatedIdeas(entry, [...currentOpen.values()]))) === "in editor",
+			})),
 			...done.map((e) => ({ label: `✓ done: ${ideaTitle(e.file.idea)} (${e.rel})`, open: backToList(() => openReview(ctx, e, deps)) })),
 		];
-		if (items.length === 0) {
-			const reasons = refused.map((r) => `- ${ideaSlug(r.entry)}: ${r.reason}`);
-			return deps.tell(["pi-dream: no open idea can be built.", ...reasons].join("\n"), "warning");
-		}
+		if (items.length === 0) return deps.tell("pi-dream: no ideas to build or review; approved tooling ideas from /dream-review land here.");
 		if (!ctx.hasUI) return;
-		const title = `pi-dream builds: ${built.length} to review, ${buildable.length} of ${open.length} open ideas can be built`;
+		const title = listTitle([
+			[built.length, "to review"],
+			[toBuild.length, "to build"],
+			[upstream, "upstream"],
+			[notBuilt.length - upstream, "cannot be built"],
+			[done.length, "done"],
+		]);
 		const labels = items.map((i) => i.label);
 		const choice = await searchableSelect(ctx, title, labels);
 		const item = choice === undefined ? undefined : items[labels.indexOf(choice)];

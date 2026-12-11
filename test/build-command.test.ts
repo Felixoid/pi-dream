@@ -160,15 +160,20 @@ test("/dream-build <slug> shows the dialog, prunes old builds and builds in the 
 	assert.ok(!existsSync(join(t.dreamDir, "build.lock")), "the lock is released");
 });
 
-test("the picker lists only buildable ideas; declining the dialog starts nothing", async () => {
+test("the list shows what to do with every open idea: build it, draft upstream, or why it cannot be built; declining starts nothing", async () => {
 	const t = setup();
 	t.writeIdea("verify-sources", OWN);
 	t.writeIdea("checkpoints", UPSTREAM);
+	t.writeIdea("ghost", { ...OWN, name: "ghost" });
 	const s = await t.run("", [
 		(d) => {
 			assert.equal(d.method, "select");
-			assert.deepEqual(d.method === "select" ? d.options : [], [`○ build: revise skill work-report (ideas/verify-sources.md) → worktree of ${t.repo}`]);
-			assert.equal(d.method === "select" ? d.title : "", "pi-dream builds: 0 to review, 1 of 2 open ideas can be built");
+			assert.deepEqual(d.method === "select" ? d.options : [], [
+				`○ build: revise skill work-report (ideas/verify-sources.md) → worktree of ${t.repo}`,
+				"◌ upstream: revise skill pwk-executing-tasks (upstream) (ideas/checkpoints.md): draft an issue or PR",
+				"◌ cannot build: revise skill ghost (ideas/ghost.md): no skill named ghost in the tooling list",
+			]);
+			assert.equal(d.method === "select" ? d.title : "", "pi-dream builds: 1 to build, 1 upstream, 1 cannot be built");
 			return choose("○ build: revise skill work-report")(d);
 		},
 		() => "Cancel",
@@ -180,11 +185,42 @@ test("the picker lists only buildable ideas; declining the dialog starts nothing
 	assert.deepEqual(t.idea("verify-sources"), { ok: true, file: { status: "open", idea: OWN, seen: [] } });
 });
 
-test("with nothing buildable, or a slug that cannot be built, the user hears why", async () => {
+test("an upstream idea from the list puts its work prompt in the editor and closes the list", async () => {
 	const t = setup();
 	t.writeIdea("checkpoints", UPSTREAM);
-	const none = await t.run("", []);
-	assert.match(t.messages(none), /pi-dream: no open idea can be built\.\n- checkpoints: it targets a package upstream; drafts for its maintainers are not built/);
+	const s = await t.run("", [
+		(d) => (assert.equal(d.method === "select" ? d.title : "", "pi-dream builds: 1 upstream"), options(d)[0]),
+		(d) => {
+			assert.match(d.method === "select" ? d.title : "", /^revise skill pwk-executing-tasks \(upstream\)\n\n## Problem\nClaims go unchecked\./);
+			return choose("Work on it")(d);
+		},
+	]);
+	assert.equal(s.editorText.length, 1);
+	assert.match(s.editorText[0] ?? "", /Draft an issue or a PR description for its maintainers and show it to me; post nothing\./);
+});
+
+test("an idea that cannot be built can be dropped from the list, which then shows the rest", async () => {
+	const t = setup();
+	t.writeIdea("ghost", { ...OWN, name: "ghost" });
+	t.writeIdea("checkpoints", UPSTREAM);
+	await t.run("", [
+		() => "◌ cannot build: revise skill ghost (ideas/ghost.md): no skill named ghost in the tooling list",
+		choose("Drop it"),
+		(d) => (assert.equal(d.method, "input"), "the skill is gone"),
+		(d) => {
+			assert.deepEqual(options(d), ["◌ upstream: revise skill pwk-executing-tasks (upstream) (ideas/checkpoints.md): draft an issue or PR"]);
+			return undefined;
+		},
+	]);
+	const file = t.idea("ghost");
+	assert.ok(file.ok && file.file.status === "dropped" && file.file.reason === "the skill is gone", JSON.stringify(file));
+});
+
+test("a slug that cannot be built says why; with no ideas at all the user hears where they come from", async () => {
+	const t = setup();
+	const empty = await t.run("", []);
+	assert.match(t.messages(empty), /pi-dream: no ideas to build or review; approved tooling ideas from \/dream-review land here\./);
+	t.writeIdea("checkpoints", UPSTREAM);
 	const named = await t.run("checkpoints", []);
 	assert.match(t.messages(named), /pi-dream: cannot build checkpoints: it targets a package upstream/);
 	const missing = await t.run("nope", []);

@@ -38,8 +38,11 @@ pi install npm:@felixoid/pi-dream
   done, or drop it with a reason. A built idea opens its build's review (see below).
 - `/dream-build [<slug>] [--in <dir>] [--base <ref>] [--model provider/model] [--thinking level]`:
   build an open idea for your own tooling in its own checkout (see below). Without a slug it lists
-  the running build, the built ideas waiting for your review, the ideas it can build and the closed
-  builds still on disk; type to filter. With the slug of a built idea it opens its review.
+  the running build, the built ideas waiting for your review, the ideas it can build, the other
+  open ideas with what to do instead (a draft for the maintainers of a package you do not own, or
+  why it cannot be built), and the closed builds still on disk; type to filter. Picking an idea it
+  does not build opens the same dialog as `/dream-ideas`. With the slug of a built idea it opens
+  its review.
 - `/dream-build cancel`: stop a running build; the idea stays open with the reason.
 - `/dream-build update`: update the extensions the builder installed into its own cache.
 
