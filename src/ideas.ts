@@ -270,6 +270,40 @@ async function discardBuild(store: IdeaStore, entry: IdeaEntry, reason: string):
 	return true;
 }
 
+/** Records a finished build on its idea; false, with nothing written, when the file changed since it was read. */
+export async function markBuilt(store: IdeaStore, entry: IdeaEntry, build: IdeaBuild, summary: string): Promise<boolean> {
+	const file: IdeaFile = { ...entry.file, status: "built", updated: store.today, build };
+	// A reason left by an earlier discard or failure is about that build, not this one.
+	delete file.reason;
+	if (!(await rewriteIdea(store, entry, file))) return false;
+	await appendOutcome(store.memoryRoot, store.host, {
+		date: store.today,
+		source: "build",
+		outcome: "built",
+		kind: "idea",
+		action: "idea",
+		subject: basename(entry.rel, ".md"),
+		reason: summary,
+	});
+	return true;
+}
+
+/** Keeps the idea open with why its build failed; false, with nothing written, when the file changed since it was read. */
+export async function markBuildFailed(store: IdeaStore, entry: IdeaEntry, reason: string): Promise<boolean> {
+	const file: IdeaFile = { ...entry.file, status: "open", updated: store.today, reason };
+	if (!(await rewriteIdea(store, entry, file))) return false;
+	await appendOutcome(store.memoryRoot, store.host, {
+		date: store.today,
+		source: "build",
+		outcome: "failed",
+		kind: "idea",
+		action: "idea",
+		subject: basename(entry.rel, ".md"),
+		reason,
+	});
+	return true;
+}
+
 /** The `ideas/<name>.md` an agent names, as a path relative to the memory root; undefined outside ideas/. */
 export function ideaRel(memoryRoot: string, ref: string): string | undefined {
 	const ideas = join(memoryRoot, "ideas");

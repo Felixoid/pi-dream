@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
 import { type Candidate, type Idea, type IdeaBuild, parseCandidate, parseIdeaFile, serializeCandidate, serializeIdeaFile } from "../src/format.ts";
 import { prepareCopy } from "../src/copy.ts";
+import { markBuilt, markBuildFailed } from "../src/ideas.ts";
 import { localPackageRoots, toolingInventory } from "../src/tooling.ts";
 import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
@@ -270,6 +271,25 @@ test("discarding a build sends the idea back to open with the reason and shows t
 		messages(s),
 	);
 	assert.ok(existsSync(join(build.folder, "summary.md")));
+});
+
+test("a finished build marks its idea built, dropping an old reason; a failed one keeps it open with the reason", async () => {
+	const t = setup();
+	const store = { memoryRoot: t.memoryRoot, host: "mc-fel", today: "2026-12-04" };
+	const text = t.write("ideas/idea.md", serializeIdeaFile({ status: "open", idea: LOCAL_IDEA, seen: [], reason: "rewrote the whole skill" }));
+	const entry = { rel: "ideas/idea.md", text, file: { status: "open" as const, idea: LOCAL_IDEA, seen: [], reason: "rewrote the whole skill" } };
+	const build = worktreeBuild(t.root);
+	assert.equal(await markBuilt(store, entry, build, "check passed, not committed"), true);
+	assert.deepEqual(parseIdeaFile(t.read("ideas/idea.md")), { ok: true, file: { status: "built", idea: LOCAL_IDEA, seen: [], updated: "2026-12-04", build } });
+	assert.equal(await markBuildFailed(store, entry, "the builder changed nothing"), false, "the file changed since the entry was read");
+	const again = { rel: "ideas/idea.md", text: t.write("ideas/idea.md", text), file: entry.file };
+	assert.equal(await markBuildFailed(store, again, "the builder changed nothing"), true);
+	assert.deepEqual(parseIdeaFile(t.read("ideas/idea.md")), { ok: true, file: { status: "open", idea: LOCAL_IDEA, seen: [], updated: "2026-12-04", reason: "the builder changed nothing" } });
+	const events = t.read("outcomes/mc-fel.jsonl").trim().split("\n").map((line) => JSON.parse(line));
+	assert.deepEqual(events, [
+		{ date: "2026-12-04", source: "build", outcome: "built", kind: "idea", action: "idea", subject: "idea", reason: "check passed, not committed" },
+		{ date: "2026-12-04", source: "build", outcome: "failed", kind: "idea", action: "idea", subject: "idea", reason: "the builder changed nothing" },
+	]);
 });
 
 test("a copy, or a checkout the user made with --in, only gets the build folder in its cleanup commands", async () => {

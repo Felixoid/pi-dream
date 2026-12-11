@@ -8,7 +8,6 @@ import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, load
 import { piInstallers } from "./builder-extensions.ts";
 import { discoverExtensions, siblingCheckouts } from "./discover.ts";
 import {
-	acquireDreamLock,
 	type DreamPlan,
 	discardRun,
 	FilingError,
@@ -24,6 +23,7 @@ import {
 	writeRunManifest,
 } from "./dream.ts";
 import { readMemory, renderMemory } from "./loader.ts";
+import { acquireDreamLock } from "./lock.ts";
 import { projectKey } from "./project.ts";
 import { runReview } from "./review.ts";
 import { finishIdea, runIdeas } from "./ideas.ts";

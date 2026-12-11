@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Candidate, type Idea, type Note, pathKind } from "./format.ts";
 
 export type OutcomeSource = "review" | "filing" | "ideas" | "build" | "run";
-export type OutcomeResult = "approved" | "rejected" | "skipped" | "dropped" | "seen-again" | "done" | "discarded" | "applied" | "restored";
+export type OutcomeResult = "approved" | "rejected" | "skipped" | "dropped" | "seen-again" | "done" | "discarded" | "applied" | "restored" | "built" | "failed";
 
 /** One line of `outcomes/<host>.jsonl`. */
 export interface OutcomeEvent {
