@@ -48,15 +48,15 @@ async function seedCacheSettings(cacheDir: string, npmCommand: string[] | undefi
 }
 
 /**
- * `pi install <source>` with the cache as its agent dir, in a child process: pi runs npm with
- * inherited output, which in the parent would draw over pi's screen.
+ * `pi <args>` with the cache as its agent dir, in a child process: pi runs npm with inherited
+ * output, which in the parent would draw over pi's screen.
  */
-async function installInChild(source: string, cacheDir: string, env: Record<string, string | undefined>, log: string): Promise<void> {
+async function piInCache(args: readonly string[], cacheDir: string, env: Record<string, string | undefined>, log: string): Promise<void> {
 	const { command, prefix } = workerCommand(env);
 	const fd = openSync(log, "a", 0o600);
 	try {
 		await new Promise<void>((resolve, reject) => {
-			const child = spawn(command, [...prefix, "install", source], {
+			const child = spawn(command, [...prefix, ...args], {
 				// Outside any project, so no project settings take part.
 				cwd: cacheDir,
 				stdio: ["ignore", fd, fd],
@@ -64,7 +64,7 @@ async function installInChild(source: string, cacheDir: string, env: Record<stri
 				timeout: INSTALL_TIMEOUT_MS,
 			});
 			child.on("error", reject);
-			child.on("close", (code, signal) => (code === 0 ? resolve() : reject(new Error(`pi install exited with ${code ?? signal}; see ${log}`))));
+			child.on("close", (code, signal) => (code === 0 ? resolve() : reject(new Error(`pi ${args[0]} exited with ${code ?? signal}; see ${log}`))));
 		});
 	} finally {
 		closeSync(fd);
@@ -83,10 +83,40 @@ export function buildInstallers(dirs: { agentDir: string; dreamDir: string; cwd:
 			install: async (source) => {
 				await mkdir(cacheDir, { recursive: true });
 				await seedCacheSettings(cacheDir, npmCommand);
-				await installInChild(source, cacheDir, env, log);
+				await piInCache(["install", source], cacheDir, env, log);
 			},
 		},
 	};
+}
+
+/** Updates every package in the cache with `pi update --extensions`, its output in the log. */
+export async function updateCache(dreamDir: string, env: Record<string, string | undefined>, log: string): Promise<void> {
+	const cacheDir = join(dreamDir, EXTENSION_CACHE);
+	await mkdir(cacheDir, { recursive: true });
+	await piInCache(["update", "--extensions"], cacheDir, env, log);
+}
+
+/**
+ * The cached packages with a newer version, by name: pi's own update check over the cache's
+ * settings, which `pi install` keeps. Undefined when it fails or takes longer than the limit.
+ */
+export async function cacheUpdates(dreamDir: string, timeoutMs: number): Promise<string[] | undefined> {
+	const cacheDir = join(dreamDir, EXTENSION_CACHE);
+	if (!existsSync(join(cacheDir, "settings.json"))) return [];
+	const manager = new DefaultPackageManager({ cwd: cacheDir, agentDir: cacheDir, settingsManager: SettingsManager.create(cacheDir, cacheDir) });
+	let timer: NodeJS.Timeout | undefined;
+	const timeout = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => resolve(undefined), timeoutMs);
+		timer.unref();
+	});
+	try {
+		const check = manager.checkForAvailableUpdates().then((updates) => updates.map((u) => u.displayName));
+		return await Promise.race([check, timeout]);
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 export type ResolvedExtensions = { ok: true; paths: string[] } | { ok: false; error: string };
