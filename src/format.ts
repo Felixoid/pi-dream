@@ -60,6 +60,8 @@ export interface IdeaBuild {
 	check: BuildCheck;
 	/** Committed on the build branch, or for a copy applied to the live files. */
 	landed: boolean;
+	/** For a worktree: the change was merged into the user's own checkout, uncommitted. */
+	applied?: boolean;
 	date: string;
 }
 
@@ -423,13 +425,14 @@ function parseBuild(value: unknown): IdeaBuild | string {
 		const text = asString(data[key]);
 		if (text) build[key] = text;
 	}
+	if (asString(data.applied) === "true") build.applied = true;
 	return build;
 }
 
 function buildFields(build: IdeaBuild): Record<string, unknown> {
 	const data: Record<string, unknown> = { kind: build.kind, folder: build.folder, checkout: build.checkout };
 	for (const key of OPTIONAL_KEYS) if (build[key]) data[key] = build[key];
-	return { ...data, check: build.check, landed: String(build.landed), date: build.date };
+	return { ...data, check: build.check, landed: String(build.landed), ...(build.applied ? { applied: "true" } : {}), date: build.date };
 }
 
 export function parseIdeaFile(text: string): Parsed<"file", IdeaFile> {

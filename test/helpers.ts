@@ -37,8 +37,8 @@ export interface FakePi {
 	tool(name: string, params: Record<string, unknown>, ctx?: any): Promise<{ content: Array<{ type: string; text: string }> }>;
 }
 
-/** `settings` is what pi.getSettings() returns: pi's merged settings, not pi-dream's. */
-export function fakePi(options: { settings?: Record<string, unknown> } = {}): FakePi {
+/** `settings` is what pi.getSettings() returns: pi's merged settings, not pi-dream's; `piCommands` what pi.getCommands() does. */
+export function fakePi(options: { settings?: Record<string, unknown>; piCommands?: unknown[] } = {}): FakePi {
 	const handlers = new Map<string, Handler[]>();
 	const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> | void }>();
 	const tools = new Map<string, any>();
@@ -55,7 +55,7 @@ export function fakePi(options: { settings?: Record<string, unknown> } = {}): Fa
 		registerCommand(name: string, options: { handler: (args: string, ctx: any) => Promise<void> | void }) {
 			commands.set(name, options);
 		},
-		getCommands: () => [],
+		getCommands: () => options.piCommands ?? [],
 		getAllTools: () => [],
 		getSettings: () => options.settings ?? {},
 	};
@@ -302,6 +302,69 @@ for (const [name, content] of Object.entries(plan.files ?? {})) {
 console.log(plan.reply ?? "fake worker done");
 if (plan.sleepMs) await new Promise((r) => setTimeout(r, plan.sleepMs));
 process.exit(plan.exitCode ?? 0);
+`,
+	);
+	return path;
+}
+
+/** The identity and signing a test commit needs, whatever the user's git config says. */
+export const GIT_ENV = {
+	GIT_CONFIG_COUNT: "3",
+	GIT_CONFIG_KEY_0: "user.name",
+	GIT_CONFIG_VALUE_0: "t",
+	GIT_CONFIG_KEY_1: "user.email",
+	GIT_CONFIG_VALUE_1: "t@example.com",
+	GIT_CONFIG_KEY_2: "commit.gpgsign",
+	GIT_CONFIG_VALUE_2: "false",
+};
+
+export interface Round {
+	/** Path relative to the checkout to content. */
+	files?: Record<string, string>;
+	/** Commits everything with this message. */
+	commit?: string;
+	reply?: string;
+	exitCode?: number;
+	sleepMs?: number;
+}
+
+/** A stand-in for the builder in pi's JSON mode: each run does its build's next round of FAKE_PLAN, reports it as events, and logs how it was started to FAKE_LOG. */
+export function writeFakeBuilder(dir: string): string {
+	const path = join(dir, "fake-builder.mjs");
+	writeFileSync(
+		path,
+		`import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { dirname } from "node:path";
+if (process.argv[2] === "update") {
+  console.log("fake " + process.argv.slice(2).join(" ") + " in " + process.env.PI_CODING_AGENT_DIR);
+  process.exit(0);
+}
+if (process.argv.includes("--list-models")) {
+  console.log("provider model\\ntest model");
+  process.exit(0);
+}
+const log = process.env.FAKE_LOG;
+const earlier = existsSync(log) ? readFileSync(log, "utf8").trim().split("\\n").map((l) => JSON.parse(l)) : [];
+const round = earlier.filter((r) => r.env.PI_DREAM_BUILD_CHECKOUT === process.env.PI_DREAM_BUILD_CHECKOUT).length;
+const argv = process.argv.slice(2);
+const prompt = readFileSync(argv[argv.indexOf("--append-system-prompt") + 1], "utf8");
+const env = Object.fromEntries(["PI_DREAM_BUILD_CHECKOUT", "PI_DREAM_BUILD_BASH", "PI_DREAM_BUILD_GIT", "PI_DREAM_BUILD_GH"].map((k) => [k, process.env[k]]));
+appendFileSync(log, JSON.stringify({ argv, cwd: process.cwd(), prompt, env }) + "\\n");
+const step = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8")).rounds[round] ?? {};
+const event = (e) => console.log(JSON.stringify(e));
+for (const [rel, content] of Object.entries(step.files ?? {})) {
+  event({ type: "tool_execution_start", toolCallId: rel, toolName: "write", args: { path: rel } });
+  mkdirSync(dirname(rel), { recursive: true });
+  writeFileSync(rel, content);
+}
+if (step.commit) {
+  execFileSync("git", ["add", "-A"]);
+  execFileSync("git", ["commit", "-qm", step.commit]);
+}
+event({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: step.reply ?? "built" }] } });
+if (step.sleepMs) await new Promise((r) => setTimeout(r, step.sleepMs));
+process.exit(step.exitCode ?? 0);
 `,
 	);
 	return path;
