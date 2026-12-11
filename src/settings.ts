@@ -66,6 +66,7 @@ const BUILDER_FIELDS: Field[] = [
 	{ key: "finish", kind: "choice", values: BUILDER_FINISH, fallback: BUILDER_DEFAULTS.finish },
 	{ key: "checks", kind: "json", fallback: "none" },
 	{ key: "timeoutMinutes", kind: "number", fallback: String(BUILDER_DEFAULTS.timeoutMinutes) },
+	{ key: "keepBuilds", kind: "number", fallback: String(BUILDER_DEFAULTS.keepBuilds) },
 ];
 
 function show(value: unknown): string {

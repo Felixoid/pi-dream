@@ -45,9 +45,11 @@ export interface BuilderConfig {
 	/** A repository root or target folder to the command that checks a build there. */
 	checks: Record<string, string>;
 	timeoutMinutes: number;
+	/** Build folders kept; older ones go, except those whose idea is still built. */
+	keepBuilds: number;
 }
 
-export const BUILDER_DEFAULTS = { bash: true, git: "read", gh: false, finish: "leave", timeoutMinutes: 30 } as const;
+export const BUILDER_DEFAULTS = { bash: true, git: "read", gh: false, finish: "leave", timeoutMinutes: 30, keepBuilds: 20 } as const;
 
 export interface DreamConfig extends Record<NumericKey, number> {
 	/** Home folder; dot folders in it count as projects outside Git. */
@@ -182,6 +184,8 @@ const oneOf =
 const isFolderCommands = (value: unknown): value is Record<string, string> =>
 	!!value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every((command) => typeof command === "string" && command.trim() !== "");
 
+const positiveInteger = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined);
+
 interface BuilderField<K extends keyof BuilderConfig> {
 	expected: string;
 	/** The value as stored, or undefined when it is wrong. */
@@ -202,7 +206,8 @@ const BUILDER_FIELDS: { [K in keyof BuilderConfig]-?: BuilderField<K> } = {
 		expected: "an object of folder to command",
 		parse: (v, home) => (isFolderCommands(v) ? Object.fromEntries(Object.entries(v).map(([root, command]) => [expandHome(root, home), command])) : undefined),
 	},
-	timeoutMinutes: { expected: "a positive integer", parse: (v) => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined) },
+	timeoutMinutes: { expected: "a positive integer", parse: positiveInteger },
+	keepBuilds: { expected: "a positive integer", parse: positiveInteger },
 };
 
 /** The `builder` section; each bad value warns and keeps its default. */

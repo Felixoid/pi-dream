@@ -203,6 +203,7 @@ test("the builder has its own menu; its changes go into settings.json with the m
 				"finish: leave (default)",
 				"checks: none (default)",
 				"timeoutMinutes: 30 (default)",
+				"keepBuilds: 20 (default)",
 				"Back",
 			]);
 			return choose("git:")(d);
@@ -237,6 +238,7 @@ test("the builder has its own menu; its changes go into settings.json with the m
 		finish: "commit",
 		checks: { [join(t.root, "src", "repo")]: "make test" },
 		timeoutMinutes: 30,
+		keepBuilds: 20,
 	});
 });
 

@@ -173,7 +173,7 @@ function loadWith(settings: Record<string, unknown>) {
 	return { home, file: join(agentDir, "dreams", "settings.json"), ...loadConfig({ home, agentDir, env: {}, hostname: "h" }) };
 }
 
-const BUILDER_DEFAULT = { extensions: [], contextFiles: [], bash: true, git: "read", gh: false, finish: "leave", checks: {}, timeoutMinutes: 30 };
+const BUILDER_DEFAULT = { extensions: [], contextFiles: [], bash: true, git: "read", gh: false, finish: "leave", checks: {}, timeoutMinutes: 30, keepBuilds: 20 };
 
 test("without a builder section the builder has its defaults", () => {
 	const { config, warnings } = loadWith({});
@@ -194,6 +194,7 @@ test("the builder section expands paths, keeps package sources and built-ins as 
 			finish: "commit",
 			checks: { "~/src/dotfiles": "node --test" },
 			timeoutMinutes: 10,
+			keepBuilds: 5,
 		},
 	});
 	assert.deepEqual(warnings, []);
@@ -208,17 +209,19 @@ test("the builder section expands paths, keeps package sources and built-ins as 
 		finish: "commit",
 		checks: { [join(home, "src", "dotfiles")]: "node --test" },
 		timeoutMinutes: 10,
+		keepBuilds: 5,
 	});
 });
 
 test("a bad builder value warns and keeps its default; a bad section keeps them all", () => {
-	const bad = loadWith({ builder: { git: "write", bash: "yes", checks: { "~/r": "" }, timeoutMinutes: 0, model: "gpt", extra: 1 } });
+	const bad = loadWith({ builder: { git: "write", bash: "yes", checks: { "~/r": "" }, timeoutMinutes: 0, keepBuilds: 1.5, model: "gpt", extra: 1 } });
 	assert.deepEqual(bad.config.builder, BUILDER_DEFAULT);
 	assert.deepEqual(bad.warnings, [
 		`${bad.file}: builder.git must be read or full, using the default`,
 		`${bad.file}: builder.bash must be true or false, using the default`,
 		`${bad.file}: builder.checks must be an object of folder to command, using the default`,
 		`${bad.file}: builder.timeoutMinutes must be a positive integer, using the default`,
+		`${bad.file}: builder.keepBuilds must be a positive integer, using the default`,
 		`${bad.file}: builder.model must be provider/model, using the default`,
 		`${bad.file}: unknown key builder.extra is ignored`,
 	]);
