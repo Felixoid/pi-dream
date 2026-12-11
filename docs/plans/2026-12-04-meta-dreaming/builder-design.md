@@ -1,14 +1,78 @@
 # Builder: build an approved idea in its own checkout
 
-Status: design, not started. Written 2026-12-10. Part of
-[meta-dreaming-plan.md](meta-dreaming-plan.md), stage A of "Closing the loop".
+Written 2026-12-10. Part of [meta-dreaming-plan.md](meta-dreaming-plan.md), stage A of "Closing
+the loop".
+
+## Status
+
+Steps 1 to 7 of the [build order](#build-order) are done; step 8, the build run, is next. A new
+session starts here: read this doc, plan step 8 against the code, and wait for approval before
+writing it.
+
+### Done
+
+| Step | Commit | Where |
+| --- | --- | --- |
+| 1. `built` status | `960d7e4` Add the built idea status for /dream-build | `src/format.ts` (`IdeaBuild`), `src/ideas.ts` |
+| 2. Target resolution | `760d601` Resolve an idea to the file a build changes | `src/targets.ts` (`resolveTarget`) |
+| 3. Worktree | `ef57136` Prepare the worktree a build works in | `src/checkout.ts` (`prepareCheckout`, `useCheckout`) |
+| 4. Copy | `19778b1` Build copies for targets outside git, with Apply and Restore | `src/copy.ts`, `src/ideas.ts` |
+| 5. Guard | `bc4c98a` Add the builder guard | `src/builder-guard.ts` |
+| 6. Settings | `9a1887f` Add the builder settings and resolve its extensions | `src/config.ts` (`config.builder`), `src/settings.ts`, `src/builder-extensions.ts` |
+| 6. Settings | `a4584b4` Let the builder use the dream worker's extensions | `src/settings.ts` |
+| 7. Worker | `f2f439d` Move the worker process into its own module | `src/worker.ts` (`spawnPi`) |
+
+Nothing calls the builder code yet: steps 8 and 9 wire it up.
+
+### What step 8 must respect
+
+- Extensions: load `config.workerExtensions` first, then the resolved `builder.extensions`,
+  without duplicates. `resolveBuilderExtensions(entries, piInstallers(...))` resolves the second
+  list.
+- npm output: pi's package manager runs npm with inherited output, which would draw over pi's
+  screen. A cache install must run in a child process whose output goes to the build log.
+- Worker: `spawnPi` with the checkout as `cwd`, `tools: "*"`, `excludeTools: ["bash"]` when
+  `builder.bash` is off, the builder guard, and its environment: `PI_DREAM_BUILD_CHECKOUT`,
+  `PI_DREAM_BUILD_BASH=1`, `PI_DREAM_BUILD_GIT=full`, `PI_DREAM_BUILD_GH=1`, each only when its
+  setting allows it.
+- Prompt: "commit, push or post" follows `builder.git` and `builder.gh`. The target's path is
+  named relative to the checkout root: for a worktree, the real path relative to the repository;
+  for a copied folder, relative to that folder; a copied single file sits in the checkout under
+  its own name.
+- Committed: with `builder.git: full` the worker may commit itself; a build counts as committed
+  when the branch moved past the base. pi-dream commits only what is left.
+- Copy builds: `writeChangeDiff` after the worker; with `finish: commit`, `applyCopy` after a
+  passing check. The idea's `build:` block needs `target` (the live unit) for a copy.
+- Tests: a commit made by a test needs `-c commit.gpgsign=false`, as in `test/checkout.test.ts`,
+  or a signing config breaks it.
+
+### Not verified yet
+
+- `--tools '*'` turning on extension tools, and MCP staying off without `builtin:mcp`: both come
+  from pi's `docs/cli.md`. The first real build should list the builder's tools.
+- `resolveTarget` on real ideas: it needs pi's live command list, which step 9 passes in. The
+  three owned ideas on this machine should resolve to `AGENTS.md`, the work-report skill folder
+  and the pi-dream checkout (through the package name `@felixoid/pi-dream`).
+- The builder guard loads in real pi (checked with `--list-models`); it has not guarded a real
+  run.
+
+### Deferred to step 9
+
+- README and the `/dream-ideas` description: they do not mention built ideas yet.
+- Gathering `TargetSources` for `resolveTarget` from pi, as `/dream` gathers the tooling inventory.
+
+### Open
+
+- Cache updates: a package in `<dreamDir>/extensions/` is installed once and never updated.
+- Build folders are not pruned, by design so far; the cleanup commands only print.
 
 ## Goal
 
 `/dream-build` takes one open idea for the user's own tooling, makes a checkout of its target, runs
 a `pi` worker in it to make the change, runs the checks, and records the result in the idea file.
 A target in a git repository gets a worktree; any other target gets a copy in the build folder. The
-user reviews and closes the idea. pi-dream never pushes or posts.
+user reviews and closes the idea. pi-dream itself never pushes or posts; the builder does only as
+far as `builder.git` and `builder.gh` allow.
 
 ## Prerequisite: settings.json (done)
 
