@@ -5,9 +5,9 @@ the loop".
 
 ## Status
 
-Steps 1 to 8 of the [build order](#build-order) are done; step 9, `/dream-build`, is next. A new
-session starts here: read this doc, plan step 9 against the code, and wait for approval before
-writing it.
+All nine steps of the [build order](#build-order) are done, and so is the review loop the first
+real build showed was missing (see "Finishing a build" below). Next are more real builds on this
+machine. A new session starts here.
 
 ### Done
 
@@ -21,23 +21,72 @@ writing it.
 | 6. Settings | `9a1887f` Add the builder settings and resolve its extensions | `src/config.ts` (`config.builder`), `src/settings.ts`, `src/builder-extensions.ts` |
 | 6. Settings | `a4584b4` Let the builder use the dream worker's extensions | `src/settings.ts` |
 | 7. Worker | `f2f439d` Move the worker process into its own module | `src/worker.ts` (`spawnPi`) |
-| 8. Build run | (not committed yet) | `src/build.ts` (`startBuild`), `src/build-check.ts`, `src/lock.ts`, `src/prompt.ts` (`builderPrompt`), `src/builder-extensions.ts` (`buildInstallers`), `src/ideas.ts` (`markBuilt`, `markBuildFailed`) |
+| 8. Build run | `25f990e`, `fd24b76`, `dded969`, `b452602` | `src/build.ts` (`startBuild`), `src/build-check.ts`, `src/lock.ts`, `src/prompt.ts` (`builderPrompt`), `src/builder-extensions.ts` (`buildInstallers`), `src/ideas.ts` (`markBuilt`, `markBuildFailed`) |
+| 9. `/dream-build` | (not committed yet) | `src/build-command.ts`, `src/build-folders.ts`, `src/completions.ts` (`buildCompletions`), `src/builder-extensions.ts` (`cacheUpdates`, `updateCache`), `src/extension.ts` |
+| Review loop | (not committed yet) | `src/build-review.ts`, `src/land.ts`, `src/build-progress.ts`, `src/worker.ts` (JSON mode), `src/build.ts` (`reviseBuild`) |
 
-Nothing calls `startBuild` yet: step 9 wires it up.
+### Finishing a build
 
-### What step 9 must respect
+The first real build (`rule1-no-stash-red-green-copies`) left its change in a worktree with no way
+to finish: `/dream-build` only started builds, showed a status line, and a worktree build could only
+be marked done or discarded. Now:
 
-- `startBuild(request)` returns `{ done, cancel }`. The caller takes `acquireBuildLock(dreamDir)`
-  first and releases it when `done` settles, as `/dream` does with the dream lock.
-- The request carries the model and thinking level already chosen (flag, then `builder.model`,
-  then the session's), the open ideas related to the one being built (`relatedIdeas` in
-  `src/ideas.ts` is still private), and `installers: (log) => buildInstallers(dirs, env, log)`.
-- `done` resolves to `not-started` (nothing ran, the idea is untouched), `failed` (the idea is open
-  with the reason) or `built`. `recorded: false` means the idea file changed during the build and
-  was left as it is; say so. `done` rejects only on an unexpected error, which `run.json` records.
-- The confirm dialog comes before `startBuild` makes the checkout, so it cannot show the branch
-  yet: `dream/<slug>`, or a `-2` suffix when that is taken.
-- `session_shutdown` must cancel a running build, as it does a dream.
+- `/dream-build` lists the running build, the built ideas waiting for review, the buildable ideas,
+  and done builds whose folder still exists. `/dream-build <slug>` opens a built or done idea's
+  review and starts an open one. `/dream-ideas` opens the same review for a built idea.
+- The builder runs with `--mode json`; pi-dream reads its events (checked with a real run: one
+  `tool_execution_start` per tool call, the final reply in the last assistant `message_end`). A
+  widget shows the phase, the time and the last three tool calls; `summary.md` is the final reply
+  alone, `worker-N.jsonl` the events and `worker-N.stderr.log` pi's stderr.
+- A finished build opens its review when the session is idle (`ctx.isIdle()`); otherwise the
+  notice names `/dream-build <slug>`.
+- The review offers the diff (in pi's editor dialog, read only), Land, Ask for changes, Mark as
+  done and Discard. A done build offers the diff and Clean up now.
+- Land merges a worktree build into the user's checkout as uncommitted edits, per file with
+  `git merge-file` against the build's base. `git apply --3way` was tried first and refuses any
+  file with uncommitted edits ("does not match index"). A conflict writes nothing; the user can
+  choose to land with conflict markers. Checked on a clone of the dotfiles with the real Rule 1
+  build: the Rule 1 hunks merged, the revision history conflicted, because the user's Rule 3 and
+  Rule 10 entries and the build's entry were all added at its top. The idea's build gets
+  `applied: true`, and an `applied` event.
+- Ask for changes runs `reviseBuild`: up to two more rounds in the same checkout, the first with
+  the user's note, then the check; the idea stays built with a `revised` event. A failed extra round
+  leaves the build as it was.
+- Discard offers to remove the build right away (worktree, branch, folder); Clean up now does the
+  same for a done build. Pruning still keeps the branch.
+- The dialog before a build notes uncommitted edits to the target in the user's checkout.
+- The builder prompt tells it to skip a part of the idea whose premise does not hold and say why;
+  the Rule 1 build invented a "Fixup batching" rule for text the file never had.
+
+### How step 9 settled its points
+
+- `/dream-build` takes the build lock first, then lists the open ideas whose target resolves; the
+  others are left out, and their reasons shown only when none can be built or a named slug cannot.
+- Completions offer open ideas for the user's own tooling that change a file, a cheap filter;
+  the picker and the run resolve the target for real.
+- `--in` with `--base` is refused: `--in` builds on the HEAD of the user's checkout.
+- The dialog shows the real branch (`freeBranch`), the base as a short hash, the check, finish,
+  limits, extensions, model and thinking with their source, the related ideas, and the cache's
+  updates when pi's check (`checkForAvailableUpdates` over the cache, at most 10 seconds) has
+  answered by then; it never waits for it.
+- `/dream-build update` runs `pi update --extensions` with the cache as `PI_CODING_AGENT_DIR`,
+  under the build lock, its output in `<dreamDir>/extensions/update.log`. Checked by hand: the
+  check found `is-number` after its installed version was set back to 1.0.0, and the update
+  brought it to 7.0.0.
+- `builder.keepBuilds` (default 20) prunes the oldest build folders before a build, except those
+  of ideas still built. A pruned worktree is removed with `git worktree remove --force`; its
+  branch stays.
+- A second `/dream-build` in the same session while the first is in its dialog hears "a build is
+  already starting in this session", not "another pi process".
+
+### Next
+
+- Add `git-root-protection` to `builder.extensions` and a `builder.checks` entry for the dotfiles
+  (`node --test tag-pi/pi/agent/extensions/tests/`).
+- Finish the Rule 1 build in its review: land it with markers and resolve the history entries, or
+  ask for changes without the "Fixup batching" paragraph first. Then build
+  `work-report-verify-source-claims`.
+- With the next real builds, check the points below.
 
 ### How step 8 settled the open points
 
@@ -70,24 +119,15 @@ Nothing calls `startBuild` yet: step 9 wires it up.
 
 - `--tools '*'` turning on extension tools, and MCP staying off without `builtin:mcp`: both come
   from pi's `docs/cli.md`. The first real build should list the builder's tools.
-- `resolveTarget` on real ideas: it needs pi's live command list, which step 9 passes in. The
-  three owned ideas on this machine should resolve to `AGENTS.md`, the work-report skill folder
-  and the pi-dream checkout (through the package name `@felixoid/pi-dream`).
-- The builder guard loads in real pi (checked with `--list-models`); it has not guarded a real
-  run. `startBuild` has run only against the fake worker.
-- `summary.md` is the last worker log, so pi's stderr lands in it next to the reply.
+- `resolveTarget` on real ideas: the picker now shows it. The three owned ideas on this machine
+  should resolve to `AGENTS.md`, the work-report skill folder and the pi-dream checkout (through
+  the package name `@felixoid/pi-dream`).
+- The builder guard has not been seen refusing a call in a real run.
+- The review loop (JSON mode progress, Land, Ask for changes) has run only against the fake
+  worker; landing alone was checked on the real Rule 1 build, against a clone.
+- The Rule 1 build ran before JSON mode, so its `summary.md` is the old log, stderr included.
 - A copy of a package folder has no `node_modules`; its check fails unless the worker installs
   them, which it cannot do with bash off.
-
-### Deferred to step 9
-
-- README and the `/dream-ideas` description: they do not mention built ideas yet.
-- Gathering `TargetSources` for `resolveTarget` from pi, as `/dream` gathers the tooling inventory.
-
-### Open
-
-- Cache updates: a package in `<dreamDir>/extensions/` is installed once and never updated.
-- Build folders are not pruned, by design so far; the cleanup commands only print.
 
 ## Goal
 
@@ -241,7 +281,8 @@ and so does any protection extension the user loads.
   The model and thinking level default to the session's and pi's, as the dream's do; they do not
   inherit the dream's, which may be a cheaper model.
 - Build folders live in `<dreamDir>/builds/<id>/` (run.json, prompt.md, worker-N.log,
-  check-N.log, summary.md, checkout, and for a copy original and change.diff) and are not pruned.
+  check-N.log, summary.md, checkout, and for a copy original and change.diff). `keepBuilds` of
+  them stay; older ones go when a build starts, except those of ideas still built.
 
 ## Testing pi-dream
 

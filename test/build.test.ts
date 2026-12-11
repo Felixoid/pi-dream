@@ -5,13 +5,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveCheck, runCheck } from "../src/build-check.ts";
-import { type BuildRequest, type BuildResult, commitMessage, startBuild } from "../src/build.ts";
+import { type BuildProgress, type BuildRequest, type BuildResult, commitMessage, reviseBuild, startBuild } from "../src/build.ts";
 import type { Installers } from "../src/builder-extensions.ts";
 import { type BuilderConfig, loadConfig } from "../src/config.ts";
 import { type Idea, parseIdeaFile, serializeIdeaFile } from "../src/format.ts";
 import { listIdeas } from "../src/ideas.ts";
 import type { BuildTarget } from "../src/targets.ts";
-import { gitRepo, tempRoot } from "./helpers.ts";
+import { GIT_ENV, gitRepo, type Round, tempRoot, writeFakeBuilder } from "./helpers.ts";
 
 const GUARD = fileURLToPath(new URL("../src/builder-guard.ts", import.meta.url));
 const IDEA: Idea = {
@@ -26,59 +26,6 @@ const NO_INSTALLS: Installers = {
 	user: { getInstalledPath: () => undefined, install: async () => {} },
 	cache: { getInstalledPath: () => undefined, install: async () => {} },
 };
-
-/** The identity and signing a test commit needs, whatever the user's git config says. */
-const GIT_ENV = {
-	GIT_CONFIG_COUNT: "3",
-	GIT_CONFIG_KEY_0: "user.name",
-	GIT_CONFIG_VALUE_0: "t",
-	GIT_CONFIG_KEY_1: "user.email",
-	GIT_CONFIG_VALUE_1: "t@example.com",
-	GIT_CONFIG_KEY_2: "commit.gpgsign",
-	GIT_CONFIG_VALUE_2: "false",
-};
-
-interface Round {
-	/** Path relative to the checkout to content. */
-	files?: Record<string, string>;
-	/** Commits everything with this message. */
-	commit?: string;
-	reply?: string;
-	exitCode?: number;
-	sleepMs?: number;
-}
-
-/** A stand-in for the builder: each run does its build's next round of FAKE_PLAN and logs how it was started to FAKE_LOG. */
-function writeFakeBuilder(dir: string): string {
-	const path = join(dir, "fake-builder.mjs");
-	writeFileSync(
-		path,
-		`import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { dirname } from "node:path";
-const log = process.env.FAKE_LOG;
-const earlier = existsSync(log) ? readFileSync(log, "utf8").trim().split("\\n").map((l) => JSON.parse(l)) : [];
-const round = earlier.filter((r) => r.env.PI_DREAM_BUILD_CHECKOUT === process.env.PI_DREAM_BUILD_CHECKOUT).length;
-const argv = process.argv.slice(2);
-const prompt = readFileSync(argv[argv.indexOf("--append-system-prompt") + 1], "utf8");
-const env = Object.fromEntries(["PI_DREAM_BUILD_CHECKOUT", "PI_DREAM_BUILD_BASH", "PI_DREAM_BUILD_GIT", "PI_DREAM_BUILD_GH"].map((k) => [k, process.env[k]]));
-appendFileSync(log, JSON.stringify({ argv, cwd: process.cwd(), prompt, env }) + "\\n");
-const step = JSON.parse(readFileSync(process.env.FAKE_PLAN, "utf8")).rounds[round] ?? {};
-for (const [rel, content] of Object.entries(step.files ?? {})) {
-  mkdirSync(dirname(rel), { recursive: true });
-  writeFileSync(rel, content);
-}
-if (step.commit) {
-  execFileSync("git", ["add", "-A"]);
-  execFileSync("git", ["commit", "-qm", step.commit]);
-}
-console.log(step.reply ?? "built");
-if (step.sleepMs) await new Promise((r) => setTimeout(r, step.sleepMs));
-process.exit(step.exitCode ?? 0);
-`,
-	);
-	return path;
-}
 
 interface Invocation {
 	argv: string[];
@@ -132,7 +79,7 @@ function setup(builder: Partial<BuilderConfig> = {}) {
 	const invocations = (): Invocation[] => (existsSync(fakeLog) ? readFileSync(fakeLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Invocation) : []);
 	const idea = () => parseIdeaFile(readFileSync(join(memoryRoot, "ideas", "verify-sources.md"), "utf8"));
 	const outcomes = () => readFileSync(join(memoryRoot, "outcomes", "mc-fel.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-	return { root, agentDir, config, repo, base, git, inRepo, skill, copied, provider, fence, memoryRoot, dreamDir, request, build, invocations, idea, outcomes };
+	return { root, agentDir, config, env, repo, base, git, inRepo, skill, copied, provider, fence, memoryRoot, dreamDir, request, build, invocations, idea, outcomes };
 }
 
 function built(result: BuildResult) {
@@ -182,7 +129,7 @@ test("a worktree build with a passing check leaves the change uncommitted and ma
 	const manifest = JSON.parse(readFileSync(join(result.folder, "run.json"), "utf8"));
 	assert.equal(manifest.status, "built");
 	assert.equal(manifest.check, `grep -q new ${SKILL}`);
-	assert.deepEqual(manifest.rounds, [{ worker: { code: 0, signal: null, log: join(result.folder, "worker-1.log") }, check: { result: "passed", log: join(result.folder, "check-1.log") } }]);
+	assert.deepEqual(manifest.rounds, [{ worker: { code: 0, signal: null, log: join(result.folder, "worker-1.jsonl") }, check: { result: "passed", log: join(result.folder, "check-1.log") } }]);
 });
 
 test("a failing check gets one more round with its output; with finish commit pi-dream commits with the reply's message", async () => {
@@ -262,7 +209,7 @@ test("a builder that fails, changes nothing or is cancelled leaves the idea open
 	const crashed = await t.build(t.inRepo, [{ exitCode: 2 }]);
 	assert.equal(crashed.status, "failed");
 	const folder = crashed.status === "failed" ? crashed.folder : "";
-	assert.deepEqual(crashed, { status: "failed", folder, reason: `the builder exited with code 2; log ${join(folder, "worker-1.log")}`, recorded: true });
+	assert.deepEqual(crashed, { status: "failed", folder, reason: `the builder exited with code 2; log ${join(folder, "worker-1.jsonl")}`, recorded: true });
 	assert.deepEqual(t.idea(), { ok: true, file: { status: "open", idea: IDEA, seen: [], updated: "2026-12-04", reason: crashed.status === "failed" ? crashed.reason : "" } });
 
 	const idle = await t.build(t.inRepo, [{}], { now: new Date("2026-12-04T12:00:01") });
@@ -338,4 +285,63 @@ test("the commit message is the text after the reply's last Commit message headi
 	assert.equal(commitMessage("Done.\n\n### Commit message\n\n```\nFix it\n```\n"), "Fix it");
 	assert.equal(commitMessage("Done, nothing else."), undefined);
 	assert.equal(commitMessage("## Commit message\n\n"), undefined);
+});
+
+test("a build reports its phases and the builder's tool calls as they happen", async () => {
+	const t = setup();
+	t.config.builder.checks = { [t.repo]: `grep -q new ${SKILL}` };
+	const progress: BuildProgress[] = [];
+	built(await t.build(t.inRepo, [{ files: { [SKILL]: "new\n" } }], { onProgress: (p) => progress.push(p) }));
+	assert.deepEqual(progress, [
+		{ phase: "preparing" },
+		{ phase: "building", round: 1 },
+		{ phase: "building", round: 1, tool: `write ${SKILL}` },
+		{ phase: "checking", round: 1 },
+		{ phase: "landing" },
+	]);
+});
+
+test("another round on a built idea gets the user's note, runs the check again and keeps the idea built", async () => {
+	const t = setup();
+	t.config.builder.checks = { [t.repo]: FIXED_CHECK };
+	const first = built(await t.build(t.inRepo, [{ files: { [SKILL]: "broken\n" } }, { files: { [SKILL]: "still broken\n" } }, { files: { [SKILL]: "fixed\n" }, reply: REPLY }]));
+	assert.equal(first.build.check, "failed");
+	const entry = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	const revised = built(await reviseBuild({ entry, note: "Write fixed into the skill.", config: t.config, now: new Date("2026-12-05T12:00:00"), env: t.env }).done);
+	assert.equal(revised.summary, "check passed after 1 round, not committed");
+	assert.equal(revised.folder, first.folder);
+	const third = t.invocations()[2]!;
+	assert.equal(third.argv.at(-1), "Your earlier changes are in the checkout. The user reviewed them and asks for this:\n\nWrite fixed into the skill.\n\nChange the checkout accordingly, then reply as your pi-dream builder instructions say.");
+	assert.equal(third.cwd, first.build.checkout);
+	assert.deepEqual(t.idea(), { ok: true, file: { status: "built", idea: IDEA, seen: [], updated: "2026-12-05", build: { ...first.build, check: "passed", date: "2026-12-05" } } });
+	assert.deepEqual(t.outcomes().at(-1), { date: "2026-12-05", source: "build", outcome: "revised", kind: "idea", action: "idea", subject: "verify-sources", reason: "Write fixed into the skill." });
+	assert.equal(readFileSync(join(first.folder, "summary.md"), "utf8"), `${REPLY}\n`);
+	const manifest = JSON.parse(readFileSync(join(first.folder, "run.json"), "utf8"));
+	assert.equal(manifest.rounds.length, 3);
+});
+
+test("a failed extra round leaves the built idea as it was; an open idea cannot be revised", async () => {
+	const t = setup();
+	const open = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	const env = t.env;
+	assert.deepEqual(await reviseBuild({ entry: open, note: "x", config: t.config, now: new Date(), env }).done, { status: "not-started", error: "ideas/verify-sources.md is open, not built" });
+	built(await t.build(t.inRepo, [{ files: { [SKILL]: "new\n" } }, { exitCode: 3 }]));
+	const before = readFileSync(join(t.memoryRoot, "ideas", "verify-sources.md"), "utf8");
+	const entry = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	const failed = await reviseBuild({ entry, note: "More.", config: t.config, now: new Date(), env }).done;
+	assert.equal(failed.status, "failed");
+	assert.equal(failed.status === "failed" && failed.recorded, false);
+	assert.equal(readFileSync(join(t.memoryRoot, "ideas", "verify-sources.md"), "utf8"), before);
+});
+
+test("another round on a build made before JSON mode reads its unset settings as unset", async () => {
+	const t = setup();
+	const first = built(await t.build(t.inRepo, [{ files: { [SKILL]: "new\n" } }, { files: { [SKILL]: "newer\n" } }]));
+	const manifest = JSON.parse(readFileSync(join(first.folder, "run.json"), "utf8"));
+	writeFileSync(join(first.folder, "run.json"), JSON.stringify({ ...manifest, check: "none", model: "pi's default", thinking: "pi's default" }));
+	const entry = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	built(await reviseBuild({ entry, note: "Newer.", config: t.config, now: new Date("2026-12-05T12:00:00"), env: t.env }).done);
+	const argv = t.invocations()[1]!.argv;
+	assert.ok(!argv.includes("--model") && !argv.includes("--thinking"), argv.join(" "));
+	assert.ok(!existsSync(join(first.folder, "check-2.log")), "no check named none ran");
 });

@@ -3,9 +3,10 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Type } from "typebox";
-import { type ModelChoice, dreamCompletions } from "./completions.ts";
+import { buildCompletions, type ModelChoice, dreamCompletions } from "./completions.ts";
 import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, loadConfig, memoryRootUsable, migrateSettingsFile, resolveDirs } from "./config.ts";
 import { piInstallers } from "./builder-extensions.ts";
+import { type BuildCommandDeps, buildSlugs, openReview, parseBuildArgs, type RunningBuild, runBuildCommand, updateBuilderExtensions } from "./build-command.ts";
 import { discoverExtensions, siblingCheckouts } from "./discover.ts";
 import {
 	type DreamPlan,
@@ -135,6 +136,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 	/** Rendered once per session, so a note synced mid-session waits for the next one. */
 	let memoryText: string | undefined;
 	let running: { worker: DreamWorker; finished: Promise<void> } | undefined;
+	let building: RunningBuild | undefined;
 	/** Captured at session start, since argument completion gets no context. */
 	let models: ModelChoice[] = [];
 	/** The worker's model list per extension set; listing spawns pi, so it is done once per session. */
@@ -178,9 +180,9 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		});
 
 		pi.on("session_shutdown", async () => {
-			if (!running) return;
-			running.worker.cancel();
-			await running.finished;
+			running?.worker.cancel();
+			building?.run.cancel();
+			await Promise.all([running?.finished, building?.finished]);
 		});
 
 		/** Extensions on this host, including hook-only ones that register no command or tool. */
@@ -191,6 +193,14 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				settingsExtensions: extensionSettings(pi),
 				sourcePaths: [...pi.getCommands(), ...pi.getAllTools()].map((item) => item.sourceInfo.path),
 			});
+
+		/** The user's tooling as pi reports it, with discovered extensions and the checkouts of their own packages. */
+		const gatherTooling = async (cwd: string) => {
+			const extensions = await findExtensions(cwd);
+			const sources = [...pi.getCommands(), ...pi.getAllTools()].map((item) => item.sourceInfo);
+			const checkouts = await siblingCheckouts(localPackageRoots(sources));
+			return { commands: pi.getCommands(), tools: pi.getAllTools(), extensions, checkouts };
+		};
 
 		pi.registerCommand("dream", {
 			description: "Dream over new local sessions and propose lessons (/dream [--model provider/model] [--thinking level] [--keep-digests] | cancel | config | settings)",
@@ -216,10 +226,8 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					return tell(ctx, `pi-dream: --thinking ${parsed.thinking} is not a thinking level.`, "error");
 				}
 				if (running) return tell(ctx, "pi-dream: a dream is already running; /dream cancel stops it.", "warning");
-				const found = await findExtensions(ctx.cwd);
-				const sources = [...pi.getCommands(), ...pi.getAllTools()].map((item) => item.sourceInfo);
-				const checkouts = await siblingCheckouts(localPackageRoots(sources));
-				parsed.tooling = toolingInventory(pi.getCommands(), pi.getAllTools(), loadConfig(options).config.home, { extensions: found, cwd: ctx.cwd, checkouts });
+				const tooling = await gatherTooling(ctx.cwd);
+				parsed.tooling = toolingInventory(tooling.commands, tooling.tools, loadConfig(options).config.home, { extensions: tooling.extensions, cwd: ctx.cwd, checkouts: tooling.checkouts });
 				await startDream(ctx, parsed);
 			},
 		});
@@ -229,12 +237,55 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			handler: async (_args, ctx) => review(ctx),
 		});
 
+		pi.registerCommand("dream-build", {
+			description: "Build an approved tooling idea in its own checkout (/dream-build [<slug>] [--in <dir>] [--base <ref>] [--model provider/model] [--thinking level] | cancel | update)",
+			getArgumentCompletions: async (prefix) => {
+				const { config } = loadConfig(options);
+				return buildCompletions(prefix, await buildSlugs(config.memoryRoot), models, await workerModelsFor(config.workerExtensions));
+			},
+			handler: async (args, ctx) => {
+				const parsed = parseBuildArgs(args);
+				if (parsed.error) return tell(ctx, `pi-dream: ${parsed.error}.`, "error");
+				if (parsed.subcommand === "cancel") {
+					if (!building) return tell(ctx, "pi-dream: no build is running.");
+					building.run.cancel();
+					return tell(ctx, "pi-dream: cancelling the build.");
+				}
+				const cfg = await commandConfig(ctx);
+				if (!cfg) return;
+				const deps = buildDeps(ctx, cfg);
+				if (parsed.subcommand === "update") {
+					if (building) return tell(ctx, "pi-dream: a build is running; update after it finishes.", "warning");
+					return updateBuilderExtensions(ctx, deps);
+				}
+				await runBuildCommand(ctx, parsed, deps);
+			},
+		});
+
+		/** What /dream-build and the build review need from this session. */
+		const buildDeps = (ctx: ExtensionContext, cfg: DreamConfig): BuildCommandDeps => ({
+			config: cfg,
+			env,
+			now: now(),
+			sources: async () => ({ agentDir: cfg.agentDir, home: cfg.home, ...(await gatherTooling(ctx.cwd)) }),
+			tell: (message, level) => tell(ctx, message, level),
+			running: () => building,
+			track: (started) => {
+				building = started;
+				void started.finished.finally(() => {
+					if (building === started) building = undefined;
+				});
+			},
+		});
+
 		pi.registerCommand("dream-ideas", {
-			description: "Act on approved tooling ideas: work on one, mark it done or drop it",
+			description: "Act on approved tooling ideas: work on one, mark it done or drop it, or review a built one",
 			handler: async (_args, ctx) => {
 				if (!ctx.hasUI) return;
 				const cfg = await commandConfig(ctx);
-				if (cfg) await runIdeas(ctx, cfg.memoryRoot, localDate(now()), cfg.host);
+				if (!cfg) return;
+				const deps = buildDeps(ctx, cfg);
+				await runIdeas(ctx, cfg.memoryRoot, localDate(now()), cfg.host, (c, _store, entry) => openReview(c, entry, deps));
 			},
 		});
 
@@ -397,7 +448,12 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		return true;
 	}
 
-	return { extension, settled: async () => running?.finished };
+	return {
+		extension,
+		settled: async () => {
+			await Promise.all([running?.finished, building?.finished]);
+		},
+	};
 }
 
 /** How much of the transcripts the workers saw; sessions without a digest stay new for the next dream. */

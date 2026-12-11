@@ -31,7 +31,7 @@ async function gitOrThrow(cwd: string, ...args: string[]): Promise<void> {
 }
 
 /** `dream/<slug>`, or `dream/<slug>-2` and up when a discarded build kept the branch. */
-async function freeBranch(repo: string, slug: string): Promise<string> {
+export async function freeBranch(repo: string, slug: string): Promise<string> {
 	for (let n = 1; n <= MAX_BRANCH_SUFFIX; n++) {
 		const branch = n === 1 ? `dream/${slug}` : `dream/${slug}-${n}`;
 		if ((await git(repo, "show-ref", "--verify", `refs/heads/${branch}`)) === undefined) return branch;

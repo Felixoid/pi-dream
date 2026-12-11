@@ -237,7 +237,7 @@ test("/dream-ideas shows a built idea's build and summary, and Mark as done keep
 					"Commit: Batch checkpoints",
 				].join("\n"),
 			);
-			assert.deepEqual(d.method === "select" ? d.options : [], ["Mark as done", DISCARD, "Back"]);
+			assert.deepEqual(d.method === "select" ? d.options : [], [SHOW_DIFF, LAND, ASK, "Mark as done", DISCARD, "Back"]);
 			return choose("Mark as done")(d);
 		},
 		() => undefined,
@@ -255,6 +255,7 @@ test("discarding a build sends the idea back to open with the reason and shows t
 		choose("revise skill pwk-executing-tasks"),
 		choose(DISCARD),
 		(d) => (assert.equal(d.method, "input"), "rewrote the whole skill"),
+		(d) => (assert.equal(d.method, "confirm"), false),
 		() => undefined,
 	]);
 	assert.deepEqual(parseIdeaFile(t.read("ideas/built.md")), { ok: true, file: { status: "open", idea: LOCAL_IDEA, seen: [], updated: "2026-12-03", reason: "rewrote the whole skill" } });
@@ -262,7 +263,8 @@ test("discarding a build sends the idea back to open with the reason and shows t
 	assert.ok(
 		messages(s).includes(
 			[
-				"pi-dream: ideas/built.md is open again. The build is still there; to remove it:",
+				"pi-dream: ideas/built.md is open again.",
+				"pi-dream: the build is still there until a later /dream-build prunes it; to remove it now:",
 				`  git -C ${t.root}/repo worktree remove ${t.root}/builds/b-1/checkout`,
 				`  git -C ${t.root}/repo branch -D dream/batch-checkpoints`,
 				`  rm -rf ${t.root}/builds/b-1`,
@@ -305,17 +307,22 @@ test("a copy, or a checkout the user made with --in, only gets the build folder 
 			return choose(DISCARD)(d);
 		},
 		() => "too big",
+		() => false,
 		choose("revise skill own"),
 		choose(DISCARD),
 		() => "wrong branch",
+		() => false,
 		() => undefined,
 	]);
-	assert.ok(messages(s).includes(`pi-dream: ideas/copy.md is open again. The build is still there; to remove it:\n  rm -rf ${t.root}/builds/b-2\n`), messages(s));
-	assert.ok(messages(s).endsWith(`pi-dream: ideas/own.md is open again. The build is still there; to remove it:\n  rm -rf ${t.root}/builds/b-3`), messages(s));
+	assert.ok(messages(s).includes(`pi-dream: ideas/copy.md is open again.\npi-dream: the build is still there until a later /dream-build prunes it; to remove it now:\n  rm -rf ${t.root}/builds/b-2\n`), messages(s));
+	assert.ok(messages(s).endsWith(`pi-dream: ideas/own.md is open again.\npi-dream: the build is still there until a later /dream-build prunes it; to remove it now:\n  rm -rf ${t.root}/builds/b-3`), messages(s));
 });
 
 const APPLY = "Apply the change to the live files";
 const RESTORE = "Restore the live files from the backup";
+const SHOW_DIFF = "Show the diff";
+const LAND = "Land it in my checkout (uncommitted, you commit)";
+const ASK = "Ask for changes (another builder round)";
 
 /** A copy build of a live skill whose worker changed SKILL.md from "old" to "new". */
 async function copyBuild(t: ReturnType<typeof setup>, name: string): Promise<{ live: string; build: IdeaBuild }> {
@@ -339,16 +346,16 @@ test("Apply writes a copy build to the live files and records it; discarding an 
 	const s = await t.command("dream-ideas", "", [
 		choose("revise skill report"),
 		(d) => {
-			assert.deepEqual(d.method === "select" ? d.options : [], [APPLY, "Mark as done", DISCARD, "Back"]);
+			assert.deepEqual(d.method === "select" ? d.options : [], [SHOW_DIFF, APPLY, ASK, "Mark as done", DISCARD, "Back"]);
 			return choose(APPLY)(d);
 		},
-		choose("revise skill report"),
 		(d) => {
-			assert.match(selectTitle(d), /check passed, applied\./);
-			assert.deepEqual(d.method === "select" ? d.options : [], [RESTORE, "Mark as done", DISCARD, "Back"]);
+			assert.match(selectTitle(d), /check passed, applied\./, "the review stays open with the new state");
+			assert.deepEqual(d.method === "select" ? d.options : [], [SHOW_DIFF, RESTORE, ASK, "Mark as done", DISCARD, "Back"]);
 			return choose(DISCARD)(d);
 		},
 		() => "not needed after all",
+		() => false,
 		() => undefined,
 	]);
 	assert.equal(readFileSync(join(live, "SKILL.md"), "utf8"), "old\n");
@@ -364,13 +371,13 @@ test("Apply after a live edit, or a discard whose restore meets one, changes not
 	const { live } = await copyBuild(t, "report");
 	writeFileSync(join(live, "SKILL.md"), "edited by hand\n");
 	const before = t.read("ideas/report.md");
-	const refused = await t.command("dream-ideas", "", [choose("revise skill report"), choose(APPLY), () => undefined]);
+	const refused = await t.command("dream-ideas", "", [choose("revise skill report"), choose(APPLY), () => undefined, () => undefined]);
 	assert.ok(messages(refused).includes(`pi-dream: Apply stopped: these files changed in ${live} since the build: SKILL.md; nothing was written`), messages(refused));
 	assert.equal(t.read("ideas/report.md"), before);
 	assert.equal(existsSync(join(t.memoryRoot, "outcomes")), false);
 
 	writeFileSync(join(live, "SKILL.md"), "old\n");
-	await t.command("dream-ideas", "", [choose("revise skill report"), choose(APPLY), () => undefined]);
+	await t.command("dream-ideas", "", [choose("revise skill report"), choose(APPLY), () => undefined, () => undefined]);
 	writeFileSync(join(live, "SKILL.md"), "edited after apply\n");
 	const discard = await t.command("dream-ideas", "", [choose("revise skill report"), choose(DISCARD), () => "no", () => undefined]);
 	assert.match(messages(discard), /pi-dream: Restore stopped: /);

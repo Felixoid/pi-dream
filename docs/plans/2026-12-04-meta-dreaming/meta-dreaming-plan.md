@@ -186,8 +186,7 @@ In order; each is small unless marked.
    `edits: ["body reworded"]`, and candidates over `maxCandidatesPerDream` log one filing drop
    each. That run found the over-the-limit drop logging `kind: unknown`; it now reads the file
    first and logs the candidate's kind and action.
-2. Builder stage A (large): `/dream-build` and the worker that prepares a change in a worktree or
-   a copy. Steps 1 to 8 are done; step 9, the `/dream-build` command, is next. Start at "Status" in
+2. Builder stage A: done. `/dream-build` builds an idea in a worktree or a copy; see "Status" in
    [builder-design.md](builder-design.md).
 3. First builds on this machine: `git-root-protection` in `builder.extensions`; a
    `builder.checks` entry for dotfiles (`node --test tag-pi/pi/agent/extensions/tests/`), whose

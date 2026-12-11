@@ -345,7 +345,9 @@ export function builderPrompt(input: BuilderPromptInput): string {
 
 The user approved the tooling idea below and asked pi-dream to build it. Build it now: do not
 plan for approval or ask questions, nobody will answer. Make the change the idea asks for and
-nothing unrelated.
+nothing unrelated. When part of the idea rests on something that is not there, such as text the
+idea says to change but the file does not have, skip that part and say why in your reply instead of
+inventing it.
 
 ## Where you work
 
@@ -372,6 +374,17 @@ End with what you changed, how you checked it, and anything left undone. The las
 
 export function builderTask(): string {
 	return "Build the idea now: follow your pi-dream builder instructions, then reply as they say.";
+}
+
+/** Another round on a finished build: the user read the change and asks for more. */
+export function builderReviseTask(note: string): string {
+	return [
+		"Your earlier changes are in the checkout. The user reviewed them and asks for this:",
+		"",
+		note.trim(),
+		"",
+		"Change the checkout accordingly, then reply as your pi-dream builder instructions say.",
+	].join("\n");
 }
 
 /** The second round's task: the first round's changes are in the checkout, and the check failed. */

@@ -47,3 +47,28 @@ export function dreamCompletions(text: string, models: readonly ModelChoice[], w
 	}
 	return items.length > 0 ? items : null;
 }
+
+const BUILD_SUBCOMMANDS: Completion[] = [
+	{ value: "cancel", label: "cancel", description: "stop the running build" },
+	{ value: "update", label: "update", description: "update the builder's cached extensions" },
+];
+const BUILD_FLAGS = ["--in", "--base", "--model", "--thinking"];
+
+/** Suggestions for `/dream-build <args>`: a slug or subcommand first, then flags, models and thinking levels. */
+export function buildCompletions(text: string, slugs: readonly string[], models: readonly ModelChoice[], workerModels?: ReadonlySet<string>): Completion[] | null {
+	const lastSpace = text.lastIndexOf(" ");
+	const head = text.slice(0, lastSpace + 1);
+	const current = text.slice(lastSpace + 1);
+	const done = head.trim().split(/\s+/).filter(Boolean);
+	const previous = done.at(-1);
+	if (BUILD_SUBCOMMANDS.some((s) => s.value === done[0])) return null;
+	// A folder or a git ref: nothing to suggest.
+	if (previous === "--in" || previous === "--base") return null;
+	if (previous === "--model" || previous === "--thinking") return dreamCompletions(text, models, workerModels);
+	const flags = BUILD_FLAGS.filter((f) => !done.includes(f) && f.startsWith(current)).map((f) => ({ value: `${head}${f} `, label: f }));
+	const slugGiven = done.some((word, i) => !word.startsWith("--") && !BUILD_FLAGS.includes(done[i - 1] ?? ""));
+	const ideas = slugGiven ? [] : slugs.filter((s) => s.startsWith(current)).map((s) => ({ value: `${head}${s} `, label: s, description: "open idea" }));
+	const subcommands = done.length === 0 ? BUILD_SUBCOMMANDS.filter((s) => s.value.startsWith(current)) : [];
+	const items = [...subcommands, ...ideas, ...flags];
+	return items.length > 0 ? items : null;
+}

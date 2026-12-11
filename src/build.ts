@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -11,12 +11,12 @@ import { applyCopy, prepareCopy, writeChangeDiff } from "./copy.ts";
 import { localDate } from "./dream.ts";
 import { prepareCheckout, useCheckout, type Worktree } from "./checkout.ts";
 import type { BuildCheck, IdeaBuild } from "./format.ts";
-import { type IdeaEntry, markBuildFailed, markBuilt } from "./ideas.ts";
+import { type IdeaEntry, markBuildFailed, markBuilt, markRevised } from "./ideas.ts";
 import { git } from "./project.ts";
-import { builderPrompt, builderRetryTask, builderTask, type InlinedFile } from "./prompt.ts";
+import { builderPrompt, builderRetryTask, builderReviseTask, builderTask, type InlinedFile } from "./prompt.ts";
 import { ideaTitle } from "./review.ts";
 import type { BuildTarget } from "./targets.ts";
-import { spawnPi, type Worker } from "./worker.ts";
+import { type PiEvent, spawnPi, type Worker } from "./worker.ts";
 
 const execFileAsync = promisify(execFile);
 const GUARD = fileURLToPath(new URL("./builder-guard.ts", import.meta.url));
@@ -25,6 +25,7 @@ const ROUNDS = 2;
 const TAIL_LINES = 100;
 const COMMIT_TIMEOUT_MS = 60_000;
 const CANCELLED = "the build was cancelled";
+const LEGACY_UNSET = new Set(["none", "pi's default"]);
 
 export interface BuildRequest {
 	entry: IdeaEntry;
@@ -42,6 +43,26 @@ export interface BuildRequest {
 	/** pi's package installers; the cache writes its output to the log it gets. */
 	installers: (log: string) => Installers;
 	env: Record<string, string | undefined>;
+	onProgress?: (progress: BuildProgress) => void;
+}
+
+/** What a running build is doing, for the widget and the status line. */
+export interface BuildProgress {
+	phase: "preparing" | "building" | "checking" | "landing";
+	round?: number;
+	/** The builder's latest tool call, such as `edit AGENTS.md`. */
+	tool?: string;
+}
+
+const TOOL_LINE = 80;
+
+/** A tool call as one short line: its name and the path or command it works on. */
+export function toolLine(event: PiEvent): string | undefined {
+	if (event.type !== "tool_execution_start" || typeof event.toolName !== "string") return undefined;
+	const args = (event.args ?? {}) as { path?: unknown; command?: unknown; pattern?: unknown };
+	const subject = [args.path, args.command, args.pattern].find((v): v is string => typeof v === "string") ?? "";
+	const line = `${event.toolName} ${subject.replace(/\s+/g, " ")}`.trim();
+	return line.length > TOOL_LINE ? `${line.slice(0, TOOL_LINE - 1)}…` : line;
 }
 
 export type BuildResult =
@@ -150,33 +171,52 @@ async function commitLeftovers(dir: string, message: string, folder: string, env
 	}
 }
 
+/** What the rounds and the finish need, for a new build or for another round of a built one. */
+interface Session {
+	folder: string;
+	checkout: Checkout;
+	extensions: string[];
+	prompt: string;
+	check?: string;
+	/** For a copy: the live file or folder Apply writes. */
+	unit: string;
+	title: string;
+	builder: DreamConfig["builder"];
+	env: Record<string, string | undefined>;
+	model?: string;
+	thinking?: string;
+	onProgress?: (progress: BuildProgress) => void;
+	control: { cancelled: boolean; stop?: () => void };
+}
+
 /**
  * Lands the change when `builder.finish` is commit and the check did not fail: commits what the
  * worker left in a worktree, or applies a copy. A worktree counts as landed when everything is
  * committed, by the worker or by pi-dream.
  */
-async function finish(request: BuildRequest, checkout: Checkout, folder: string, summary: string, check: BuildCheck): Promise<{ landed: boolean; note?: string }> {
-	const lands = request.config.builder.finish === "commit" && check !== "failed";
+async function finish(session: Session, summary: string, check: BuildCheck): Promise<{ landed: boolean; note?: string }> {
+	const { checkout, folder } = session;
+	const lands = session.builder.finish === "commit" && check !== "failed";
 	if (checkout.kind === "copy") {
 		if (!lands) return { landed: false };
 		try {
-			await applyCopy(request.target.unit, folder);
+			await applyCopy(session.unit, folder);
 			return { landed: true };
 		} catch (error) {
 			return { landed: false, note: `pi-dream could not apply the change: ${(error as Error).message}` };
 		}
 	}
 	const before = await changeState(checkout, folder);
-	const message = commitMessage(summary) ?? ideaTitle(request.entry.file.idea);
-	const note = lands && before.dirty ? await commitLeftovers(checkout.worktree.checkout, message, folder, request.env) : undefined;
+	const message = commitMessage(summary) ?? session.title;
+	const note = lands && before.dirty ? await commitLeftovers(checkout.worktree.checkout, message, folder, session.env) : undefined;
 	const after = await changeState(checkout, folder);
 	return { landed: after.committed && !after.dirty, ...(note ? { note } : {}) };
 }
 
-function ideaBuild(checkout: Checkout, request: BuildRequest, folder: string, check: BuildCheck, landed: boolean, date: string): IdeaBuild {
-	const common = { folder, checkout: checkoutDir(checkout), check, landed, date };
-	if (checkout.kind === "copy") return { kind: "copy", ...common, target: request.target.unit };
-	const { repo, branch, base } = checkout.worktree;
+function ideaBuild(session: Session, check: BuildCheck, landed: boolean, date: string): IdeaBuild {
+	const common = { folder: session.folder, checkout: checkoutDir(session.checkout), check, landed, date };
+	if (session.checkout.kind === "copy") return { kind: "copy", ...common, target: session.unit };
+	const { repo, branch, base } = session.checkout.worktree;
 	return { kind: "worktree", ...common, repo, branch, base };
 }
 
@@ -185,16 +225,8 @@ function landedWords(build: IdeaBuild): string {
 	return build.landed ? "committed" : "not committed";
 }
 
-interface Prepared {
-	folder: string;
-	checkout: Checkout;
-	extensions: string[];
-	prompt: string;
-	check?: string;
-}
-
 /** The build folder, the extensions, the checkout and the prompt; a NotStarted error leaves the idea untouched. */
-async function prepare(request: BuildRequest, slug: string): Promise<Prepared | { error: string }> {
+async function prepare(request: BuildRequest, slug: string): Promise<Omit<Session, "control"> | { error: string }> {
 	const { config, entry } = request;
 	const builder = config.builder;
 	const folder = join(config.dreamDir, "builds", buildId(request.now, slug));
@@ -243,14 +275,28 @@ async function prepare(request: BuildRequest, slug: string): Promise<Prepared | 
 		host: config.host,
 		kind: checkout.kind,
 		checkout: dir,
-		...(checkout.kind === "worktree" ? { repo: checkout.worktree.repo, branch: checkout.worktree.branch, base: checkout.worktree.base } : { target: request.target.unit }),
-		check: check ?? "none",
-		model: request.model ?? "pi's default",
-		thinking: request.thinking ?? "pi's default",
+		...(checkout.kind === "worktree" ? { repo: checkout.worktree.repo, branch: checkout.worktree.branch, base: checkout.worktree.base } : {}),
+		target: request.target.unit,
+		...(check ? { check } : {}),
+		...(request.model ? { model: request.model } : {}),
+		...(request.thinking ? { thinking: request.thinking } : {}),
 		extensions,
 		status: "running",
 	});
-	return { folder, checkout, extensions, prompt, ...(check ? { check } : {}) };
+	return {
+		folder,
+		checkout,
+		extensions,
+		prompt,
+		...(check ? { check } : {}),
+		unit: request.target.unit,
+		title: ideaTitle(entry.file.idea),
+		builder,
+		env: request.env,
+		...(request.model ? { model: request.model } : {}),
+		...(request.thinking ? { thinking: request.thinking } : {}),
+		...(request.onProgress ? { onProgress: request.onProgress } : {}),
+	};
 }
 
 /** The guard's limits, set either way so an inherited value can never lift one. */
@@ -263,6 +309,81 @@ function guardEnv(builder: DreamConfig["builder"], checkout: string): Record<str
 	};
 }
 
+type Rounds = { ok: false; reason: string } | { ok: true; check: BuildCheck; reply: string; ran: number };
+
+/**
+ * Runs the builder and the check, starting from `firstRound` with `task`: a failing check gives the
+ * builder its output once more, two rounds at most. Each round's record goes into run.json.
+ */
+async function runRounds(session: Session, task: string, firstRound: number): Promise<Rounds> {
+	const { builder, control, folder } = session;
+	const dir = checkoutDir(session.checkout);
+	const timeoutMs = builder.timeoutMinutes * 60_000;
+	const run = JSON.parse(await readFile(join(folder, "run.json"), "utf8")) as { rounds?: Array<Record<string, unknown>> };
+	const records = run.rounds ?? [];
+	let check: BuildCheck = "none";
+	let reply = "";
+	for (let round = firstRound; round < firstRound + ROUNDS; round++) {
+		if (control.cancelled) return { ok: false, reason: CANCELLED };
+		session.onProgress?.({ phase: "building", round });
+		const log = join(folder, `worker-${round}.jsonl`);
+		const onEvent = (event: PiEvent) => {
+			const tool = toolLine(event);
+			if (tool) session.onProgress?.({ phase: "building", round, tool });
+		};
+		const worker: Worker = spawnPi(
+			{ cwd: dir, tools: "*", ...(builder.bash ? {} : { excludeTools: ["bash"] }), guard: GUARD, prompt: session.prompt, task, log, env: guardEnv(builder, dir), json: { stderrLog: join(folder, `worker-${round}.stderr.log`), onEvent } },
+			{ extensions: session.extensions, env: session.env, timeoutMs, ...(session.model ? { model: session.model } : {}), ...(session.thinking ? { thinking: session.thinking } : {}) },
+		);
+		control.stop = worker.cancel;
+		const ran = await worker.done;
+		control.stop = undefined;
+		const record: Record<string, unknown> = { worker: { code: ran.code, signal: ran.signal, log } };
+		records.push(record);
+		await writeManifest(folder, { rounds: records });
+		if (ran.timedOut) return { ok: false, reason: `the builder ran longer than ${builder.timeoutMinutes} minutes and was stopped; log ${log}` };
+		if (ran.cancelled || control.cancelled) return { ok: false, reason: CANCELLED };
+		if (ran.code !== 0 || ran.error) return { ok: false, reason: `the builder ${ran.error ?? `exited with code ${ran.code ?? ran.signal}`}; log ${log}` };
+		reply = ran.reply ?? "";
+		if (!session.check) break;
+		session.onProgress?.({ phase: "checking", round });
+		const checkLog = join(folder, `check-${round}.log`);
+		const checking = runCheck({ command: session.check, cwd: dir, log: checkLog, env: session.env, timeoutMs });
+		control.stop = checking.cancel;
+		const checked = await checking.done;
+		control.stop = undefined;
+		if (checked.cancelled || control.cancelled) return { ok: false, reason: CANCELLED };
+		check = checked.passed ? "passed" : "failed";
+		record.check = { result: check, log: checkLog };
+		await writeManifest(folder, { rounds: records });
+		if (checked.passed) break;
+		const tail = (await readFile(checkLog, "utf8")).split("\n").slice(-TAIL_LINES).join("\n");
+		task = builderRetryTask(session.check, tail, checkLog);
+	}
+	await writeFile(join(folder, "summary.md"), reply ? `${reply.trimEnd()}\n` : "");
+	return { ok: true, check, reply, ran: records.length - (firstRound - 1) };
+}
+
+/** Lands the change if the settings say so and describes the result in one line. */
+async function settle(session: Session, rounds: { check: BuildCheck; reply: string; ran: number }, date: string): Promise<{ build: IdeaBuild; words: string }> {
+	session.onProgress?.({ phase: "landing" });
+	const { landed, note } = await finish(session, rounds.reply, rounds.check);
+	const build = ideaBuild(session, rounds.check, landed, date);
+	const words = `check ${rounds.check} after ${rounds.ran} round${rounds.ran === 1 ? "" : "s"}, ${landedWords(build)}${note ? `; ${note}` : ""}`;
+	await writeManifest(session.folder, { status: "built", landed, summary: words });
+	return { build, words };
+}
+
+function runWithControl(control: Session["control"], done: Promise<BuildResult>): BuildRun {
+	return {
+		done,
+		cancel: () => {
+			control.cancelled = true;
+			control.stop?.();
+		},
+	};
+}
+
 /**
  * Builds one open idea: makes the checkout, runs the builder worker and the check up to two rounds,
  * lands the change when `builder.finish` says so, and records the result in the idea file.
@@ -270,81 +391,99 @@ function guardEnv(builder: DreamConfig["builder"], checkout: string): Record<str
  */
 export function startBuild(request: BuildRequest): BuildRun {
 	const { config, entry } = request;
-	const builder = config.builder;
-	const slug = basename(entry.rel, ".md");
 	const today = localDate(request.now);
 	const store = { memoryRoot: config.memoryRoot, host: config.host, today };
-	const timeoutMs = builder.timeoutMinutes * 60_000;
-	let cancelled = false;
-	let stopCurrent: (() => void) | undefined;
-
-	const rounds = async (p: Prepared): Promise<BuildResult> => {
-		const dir = checkoutDir(p.checkout);
-		const fail = async (reason: string): Promise<BuildResult> => {
-			await writeManifest(p.folder, { status: "failed", reason });
-			return { status: "failed", folder: p.folder, reason, recorded: await markBuildFailed(store, entry, reason) };
-		};
-		const records: Array<Record<string, unknown>> = [];
-		let task = builderTask();
-		let check: BuildCheck = "none";
-		let log = "";
-		for (let round = 1; round <= ROUNDS; round++) {
-			if (cancelled) return fail(CANCELLED);
-			log = join(p.folder, `worker-${round}.log`);
-			const worker: Worker = spawnPi(
-				{ cwd: dir, tools: "*", ...(builder.bash ? {} : { excludeTools: ["bash"] }), guard: GUARD, prompt: p.prompt, task, log, env: guardEnv(builder, dir) },
-				{ extensions: p.extensions, env: request.env, timeoutMs, ...(request.model ? { model: request.model } : {}), ...(request.thinking ? { thinking: request.thinking } : {}) },
-			);
-			stopCurrent = worker.cancel;
-			const ran = await worker.done;
-			stopCurrent = undefined;
-			const record: Record<string, unknown> = { worker: { code: ran.code, signal: ran.signal, log } };
-			records.push(record);
-			await writeManifest(p.folder, { rounds: records });
-			if (ran.timedOut) return fail(`the builder ran longer than ${builder.timeoutMinutes} minutes and was stopped; log ${log}`);
-			if (ran.cancelled || cancelled) return fail(CANCELLED);
-			if (ran.code !== 0 || ran.error) return fail(`the builder ${ran.error ?? `exited with code ${ran.code ?? ran.signal}`}; log ${log}`);
-			if (!p.check) break;
-			const checkLog = join(p.folder, `check-${round}.log`);
-			const checking = runCheck({ command: p.check, cwd: dir, log: checkLog, env: request.env, timeoutMs });
-			stopCurrent = checking.cancel;
-			const checked = await checking.done;
-			stopCurrent = undefined;
-			if (checked.cancelled || cancelled) return fail(CANCELLED);
-			check = checked.passed ? "passed" : "failed";
-			record.check = { result: check, log: checkLog };
-			await writeManifest(p.folder, { rounds: records });
-			if (checked.passed) break;
-			const tail = (await readFile(checkLog, "utf8")).split("\n").slice(-TAIL_LINES).join("\n");
-			task = builderRetryTask(p.check, tail, checkLog);
-		}
-		const summary = await readFile(log, "utf8");
-		await copyFile(log, join(p.folder, "summary.md"));
-		if (!(await changeState(p.checkout, p.folder)).changed) return fail("the builder changed nothing");
-		const { landed, note } = await finish(request, p.checkout, p.folder, summary, check);
-		const build = ideaBuild(p.checkout, request, p.folder, check, landed, today);
-		const words = `check ${check} after ${records.length} round${records.length === 1 ? "" : "s"}, ${landedWords(build)}${note ? `; ${note}` : ""}`;
-		await writeManifest(p.folder, { status: "built", landed, summary: words });
-		return { status: "built", folder: p.folder, build, rounds: records.length, summary: words, recorded: await markBuilt(store, entry, build, words) };
-	};
+	const control: Session["control"] = { cancelled: false };
 
 	const done = (async (): Promise<BuildResult> => {
 		if (entry.file.status !== "open") return { status: "not-started", error: `${entry.rel} is ${entry.file.status}, not open` };
-		const prepared = await prepare(request, slug);
+		request.onProgress?.({ phase: "preparing" });
+		const prepared = await prepare(request, basename(entry.rel, ".md"));
 		if ("error" in prepared) return { status: "not-started", error: prepared.error };
+		const session: Session = { ...prepared, control };
+		const fail = async (reason: string): Promise<BuildResult> => {
+			await writeManifest(session.folder, { status: "failed", reason });
+			return { status: "failed", folder: session.folder, reason, recorded: await markBuildFailed(store, entry, reason) };
+		};
 		try {
-			return await rounds(prepared);
+			const rounds = await runRounds(session, builderTask(), 1);
+			if (!rounds.ok) return fail(rounds.reason);
+			if (!(await changeState(session.checkout, session.folder)).changed) return fail("the builder changed nothing");
+			const { build, words } = await settle(session, rounds, today);
+			return { status: "built", folder: session.folder, build, rounds: rounds.ran, summary: words, recorded: await markBuilt(store, entry, build, words) };
 		} catch (error) {
-			await writeManifest(prepared.folder, { status: "error", error: (error as Error).message }).catch(() => undefined);
+			await writeManifest(session.folder, { status: "error", error: (error as Error).message }).catch(() => undefined);
 			throw error;
 		}
 	})();
+	return runWithControl(control, done);
+}
 
+export interface ReviseRequest {
+	/** A built idea; its build folder holds the checkout and run.json. */
+	entry: IdeaEntry;
+	/** What the user wants changed. */
+	note: string;
+	config: DreamConfig;
+	now: Date;
+	env: Record<string, string | undefined>;
+	onProgress?: (progress: BuildProgress) => void;
+}
+
+/** The session of a finished build, from its run.json; undefined when the folder or its checkout is gone. */
+async function loadSession(request: ReviseRequest, build: IdeaBuild, control: Session["control"]): Promise<Session | undefined> {
+	const run = JSON.parse(await readFile(join(build.folder, "run.json"), "utf8").catch(() => "{}")) as Record<string, unknown>;
+	// Builds made before 2026-12-12 wrote "none" and "pi's default" for settings left unset.
+	const text = (key: string) => (typeof run[key] === "string" && !LEGACY_UNSET.has(run[key] as string) ? (run[key] as string) : undefined);
+	if (!existsSync(build.checkout)) return undefined;
+	const checkout: Checkout =
+		build.kind === "worktree"
+			? { kind: "worktree", worktree: { checkout: build.checkout, repo: build.repo ?? "", branch: build.branch ?? "", base: build.base ?? "" } }
+			: { kind: "copy", checkout: build.checkout };
+	const extensions = Array.isArray(run.extensions) ? run.extensions.filter((e): e is string => typeof e === "string") : [];
+	const check = text("check");
+	const model = text("model");
+	const thinking = text("thinking");
 	return {
-		done,
-		cancel: () => {
-			cancelled = true;
-			stopCurrent?.();
-		},
+		folder: build.folder,
+		checkout,
+		extensions,
+		prompt: join(build.folder, "prompt.md"),
+		...(check ? { check } : {}),
+		unit: build.target ?? text("target") ?? "",
+		title: ideaTitle(request.entry.file.idea),
+		builder: request.config.builder,
+		env: request.env,
+		...(model ? { model } : {}),
+		...(thinking ? { thinking } : {}),
+		...(request.onProgress ? { onProgress: request.onProgress } : {}),
+		control,
 	};
+}
+
+/**
+ * Another round on a built idea: the builder gets the user's note in the same checkout, then the
+ * check runs as before. The idea stays built with the new result; a failed round leaves it as it was.
+ */
+export function reviseBuild(request: ReviseRequest): BuildRun {
+	const { config, entry } = request;
+	const today = localDate(request.now);
+	const store = { memoryRoot: config.memoryRoot, host: config.host, today };
+	const control: Session["control"] = { cancelled: false };
+	const done = (async (): Promise<BuildResult> => {
+		const build = entry.file.build;
+		if (entry.file.status !== "built" || !build) return { status: "not-started", error: `${entry.rel} is ${entry.file.status}, not built` };
+		const session = await loadSession(request, build, control);
+		if (!session) return { status: "not-started", error: `the checkout ${build.checkout} is gone` };
+		const run = JSON.parse(await readFile(join(build.folder, "run.json"), "utf8")) as { rounds?: unknown[] };
+		const rounds = await runRounds(session, builderReviseTask(request.note), (run.rounds?.length ?? 0) + 1);
+		if (!rounds.ok) {
+			await writeManifest(session.folder, { status: "built", lastRevision: { note: request.note, failed: rounds.reason } });
+			return { status: "failed", folder: session.folder, reason: rounds.reason, recorded: false };
+		}
+		const settled = await settle(session, rounds, today);
+		const recorded = await markRevised(store, entry, settled.build, request.note);
+		return { status: "built", folder: session.folder, build: settled.build, rounds: rounds.ran, summary: settled.words, recorded };
+	})();
+	return runWithControl(control, done);
 }
