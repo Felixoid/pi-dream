@@ -8,10 +8,6 @@ import {
 	type Candidate,
 	type Evidence,
 	type MergeSource,
-	inMemory,
-	isPrivatePath,
-	notePath,
-	notePathBeside,
 	parseCandidate,
 	parseIdeaFile,
 	seenLine,
@@ -21,11 +17,9 @@ import {
 	stripDatePrefix,
 	mergeSeen,
 	serializeNote,
-	validIdeaPath,
-	validNotePath,
 } from "./format.ts";
-import { type Memories, memoriesOf, memoryFile } from "./memory.ts";
-import { appendOutcome, candidateKind, readOutcomes, renderOutcomes } from "./outcomes.ts";
+import { inMemory, isPrivatePath, type Memories, memoriesOf, memoryFile, notePath, notePathBeside, privacyOrder, rootFor, validIdeaPath, validNotePath } from "./memory.ts";
+import { appendOutcome, candidateKind, type OutcomeEvent, readOutcomes, renderOutcomes } from "./outcomes.ts";
 import { type ContextFile, digestPrompt, digestTask, tidyPrompt, tidyTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
 import { localDate } from "./text.ts";
@@ -98,9 +92,10 @@ async function copyNotes(from: string, to: string): Promise<void> {
 
 /** The memory snapshot a worker reads: the shared memory at the top of the run folder, the private one under private/. */
 async function copyMemory(config: DreamConfig, runDir: string): Promise<void> {
-	for (const dir of MEMORY_COPIES) await copyNotes(join(config.memoryRoot, dir), join(runDir, dir));
-	const own = memoriesOf(config).private;
-	if (own) for (const dir of MEMORY_COPIES) await copyNotes(join(own, dir), join(runDir, "private", dir));
+	const memories = memoriesOf(config);
+	for (const isPrivate of privacyOrder(memories)) {
+		for (const dir of MEMORY_COPIES) await copyNotes(join(rootFor(memories, isPrivate), dir), join(runDir, inMemory(dir, isPrivate)));
+	}
 }
 
 /** Creates the run folder: transcripts within the limits, a snapshot of both memories, the prompt and the output folder. */
@@ -170,8 +165,9 @@ async function writeContext(runDir: string, config: DreamConfig, tooling: string
 		await writeFile(join(runDir, "context", "tooling.md"), tooling);
 		context.push({ file: "context/tooling.md", about: "the user's skills, prompt templates and extensions, and who owns each" });
 	}
-	const own = memoriesOf(config).private;
-	const events = [...(await readOutcomes(config.memoryRoot)), ...(own ? await readOutcomes(own) : [])];
+	const memories = memoriesOf(config);
+	const events: OutcomeEvent[] = [];
+	for (const isPrivate of privacyOrder(memories)) events.push(...(await readOutcomes(rootFor(memories, isPrivate))));
 	// Stable, so events of one day keep the order each log wrote them in.
 	const outcomes = renderOutcomes(events.sort((a, b) => a.date.localeCompare(b.date)), OUTCOME_WINDOW);
 	if (outcomes) {
@@ -673,12 +669,11 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 		verbatim: new VerbatimCheck(transcripts, snapshot.texts),
 		today: localDate(now),
 	};
-	// Where a candidate goes and is logged; one too broken to tell is private when the run read any private session.
-	const rootFor = (isPrivate: boolean) => (isPrivate && memories.private ? memories.private : memories.shared);
+	// A candidate too broken to tell is private when the run read any private session.
 	const runIsPrivate = transcripts.some((t) => t.private);
 	const result: FilingResult = { filed: [], dropped: [], seenAgain: [] };
 	const record = (isPrivate: boolean, event: { outcome: "dropped" | "seen-again"; kind: string; action?: string; subject: string; reason?: string }) =>
-		appendOutcome(rootFor(isPrivate), config.host, { date: ctx.today, source: "filing", ...event });
+		appendOutcome(rootFor(memories, isPrivate), config.host, { date: ctx.today, source: "filing", ...event });
 	const drop = async (name: string, reason: string, raw?: string) => {
 		result.dropped.push({ file: name, reason });
 		const parsed = raw === undefined ? undefined : parseCandidate(raw);
@@ -712,7 +707,7 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 				await record(isPrivate, { outcome: "seen-again", kind: candidateKind(outcome), action: "support", subject: outcome.target! });
 				continue;
 			}
-			const filed = await writeUnique(join(rootFor(isPrivate), "candidates", config.host), `${ctx.today}-${slug}`, text);
+			const filed = await writeUnique(join(rootFor(memories, isPrivate), "candidates", config.host), `${ctx.today}-${slug}`, text);
 			result.filed.push(inMemory(`candidates/${config.host}/${filed}`, isPrivate));
 		} catch (error) {
 			throw new FilingError((error as Error).message, result);

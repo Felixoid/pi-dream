@@ -3,8 +3,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { writeAtomic } from "./files.ts";
-import { type IdeaBuild, type IdeaFile, ideaTitle, inMemory, isPrivatePath, parseIdeaFile, serializeIdeaFile } from "./format.ts";
-import { type Memories, memoryFile } from "./memory.ts";
+import { type IdeaBuild, type IdeaFile, ideaTitle, parseIdeaFile, serializeIdeaFile } from "./format.ts";
+import { inMemory, isPrivatePath, type Memories, memoryFile, privacyOrder, rootOf } from "./memory.ts";
 import { applyCopy, restoreCopy } from "./copy.ts";
 import { appendOutcome } from "./outcomes.ts";
 import { searchableSelect } from "./pick.ts";
@@ -20,7 +20,7 @@ export interface IdeaEntry {
 export async function listIdeas(memories: Memories): Promise<{ ideas: IdeaEntry[]; warnings: string[] }> {
 	const ideas: IdeaEntry[] = [];
 	const warnings: string[] = [];
-	for (const isPrivate of memories.private ? [false, true] : [false]) {
+	for (const isPrivate of privacyOrder(memories)) {
 		const folder = inMemory("ideas", isPrivate);
 		const names = (await readdir(memoryFile(memories, folder)).catch(() => [] as string[])).filter((n) => n.endsWith(".md")).sort();
 		for (const name of names) {
@@ -171,11 +171,6 @@ export interface IdeaStore {
 	today: string;
 }
 
-/** Where an idea's outcome events go: the private memory's log for a private idea. */
-export function outcomeRoot(store: IdeaStore, rel: string): string {
-	return isPrivatePath(rel) && store.memories.private ? store.memories.private : store.memories.shared;
-}
-
 export async function unchanged(store: IdeaStore, entry: IdeaEntry): Promise<boolean> {
 	return (await readFile(memoryFile(store.memories, entry.rel), "utf8").catch(() => undefined)) === entry.text;
 }
@@ -211,7 +206,7 @@ export async function landCopy(ctx: ExtensionContext, store: IdeaStore, entry: I
 		ctx.ui.notify(`pi-dream: the live files were ${outcome}, but ${entry.rel} changed meanwhile and does not record it.`, "warning");
 		return undefined;
 	}
-	await appendOutcome(outcomeRoot(store, entry.rel), store.host, { date: store.today, source: "build", outcome, kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
+	await appendOutcome(rootOf(store.memories, entry.rel), store.host, { date: store.today, source: "build", outcome, kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
 	const files = paths.length === 1 ? "1 file" : `${paths.length} files`;
 	ctx.ui.notify(`pi-dream: ${outcome} ${files} in ${build.target}${paths.length > 0 ? `: ${paths.join(", ")}` : ""}.`);
 	return rewritten;
@@ -227,7 +222,7 @@ interface IdeaClose {
 export async function closeIdea(store: IdeaStore, entry: IdeaEntry, { status, by, reason }: IdeaClose): Promise<boolean> {
 	const file: IdeaFile = { ...entry.file, status, updated: store.today, ...(reason ? { reason } : {}) };
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
+	await appendOutcome(rootOf(store.memories, entry.rel), store.host, {
 		date: store.today,
 		source: "ideas",
 		outcome: status,
@@ -245,7 +240,7 @@ export async function discardBuild(store: IdeaStore, entry: IdeaEntry, reason: s
 	const file: IdeaFile = { ...entry.file, status: "open", updated: store.today, reason };
 	delete file.build;
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
+	await appendOutcome(rootOf(store.memories, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "discarded",
@@ -263,7 +258,7 @@ export async function markBuilt(store: IdeaStore, entry: IdeaEntry, build: IdeaB
 	// A reason left by an earlier discard or failure is about that build, not this one.
 	delete file.reason;
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
+	await appendOutcome(rootOf(store.memories, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "built",
@@ -279,7 +274,7 @@ export async function markBuilt(store: IdeaStore, entry: IdeaEntry, build: IdeaB
 export async function markRevised(store: IdeaStore, entry: IdeaEntry, build: IdeaBuild, note: string): Promise<boolean> {
 	const file: IdeaFile = { ...entry.file, status: "built", updated: store.today, build };
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
+	await appendOutcome(rootOf(store.memories, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "revised",
@@ -295,7 +290,7 @@ export async function markRevised(store: IdeaStore, entry: IdeaEntry, build: Ide
 export async function markBuildFailed(store: IdeaStore, entry: IdeaEntry, reason: string): Promise<boolean> {
 	const file: IdeaFile = { ...entry.file, status: "open", updated: store.today, reason };
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
+	await appendOutcome(rootOf(store.memories, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "failed",
@@ -315,7 +310,7 @@ export function ideaRel(memories: Memories, ref: string): string | undefined {
 	const trimmed = ref.trim();
 	const withMd = trimmed.endsWith(".md") ? trimmed : `${trimmed}.md`;
 	const real = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
-	const folders = memories.private ? [false, true] : [false];
+	const folders = privacyOrder(memories);
 	if (isAbsolute(withMd)) {
 		const owner = folders.find((isPrivate) => real(dirname(withMd)) === real(memoryFile(memories, inMemory("ideas", isPrivate))));
 		return owner === undefined ? undefined : inMemory(`ideas/${basename(withMd)}`, owner);

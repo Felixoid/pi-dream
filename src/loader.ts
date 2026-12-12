@@ -1,5 +1,5 @@
-import { inMemory, type NoteFile, readNotes } from "./format.ts";
-import { type Memories, memoryFile } from "./memory.ts";
+import { type NoteFile, readNotes } from "./format.ts";
+import { inMemory, type Memories, memoryFile, privacyOrder, rootFor } from "./memory.ts";
 
 export interface Memory {
 	projectKey?: string;
@@ -11,11 +11,14 @@ export interface Memory {
 
 /** One kind of note from both memories; a private note's path says `private/`. */
 async function readBoth(memories: Memories, folder: string): Promise<{ notes: NoteFile[]; warnings: string[] }> {
-	const shared = await readNotes(memories.shared, folder);
-	if (!memories.private) return shared;
-	const own = await readNotes(memories.private, folder);
-	const marked = own.notes.map((f) => ({ ...f, path: inMemory(f.path, true) }));
-	return { notes: [...shared.notes, ...marked], warnings: [...shared.warnings, ...own.warnings] };
+	const notes: NoteFile[] = [];
+	const warnings: string[] = [];
+	for (const isPrivate of privacyOrder(memories)) {
+		const read = await readNotes(rootFor(memories, isPrivate), folder);
+		notes.push(...read.notes.map((f) => ({ ...f, path: inMemory(f.path, isPrivate) })));
+		warnings.push(...read.warnings);
+	}
+	return { notes, warnings };
 }
 
 export async function readMemory(memories: Memories, projectKey: string | undefined): Promise<Memory> {

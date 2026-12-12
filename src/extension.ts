@@ -26,8 +26,7 @@ import {
 	writeRunManifest,
 } from "./dream.ts";
 import { readMemory, renderMemory } from "./loader.ts";
-import { memoriesOf } from "./memory.ts";
-import { isPrivatePath } from "./format.ts";
+import { isPrivatePath, memoriesOf, rootFor } from "./memory.ts";
 import type { WorkerResult } from "./worker.ts";
 import { acquireDreamLock, handOver } from "./lock.ts";
 import { projectKey } from "./project.ts";
@@ -479,8 +478,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				const filing = await fileCandidates(plan, cfg, now());
 				const reply = await readFile(join(plan.dir, "worker.log"), "utf8").catch(() => "");
 				// Friction groups name tools; after a private session they may name internal ones.
-				const ownMemory = memoriesOf(cfg).private;
-				const frictionRoot = ownMemory && plan.entries.some((e) => e.transcript.private) ? ownMemory : cfg.memoryRoot;
+				const frictionRoot = rootFor(memoriesOf(cfg), plan.entries.some((e) => e.transcript.private));
 				await recordSkippedFriction(frictionRoot, cfg.host, localDate(now()), reply);
 				const digested = new Set(result.digested);
 				const sessions = plan.entries.filter((e) => digested.has(e.transcript.sessionId)).map((e) => e.session);

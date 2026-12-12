@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 and 1 done (325 tests). A new session starts at the first phase not marked done in the
+Phases 0 to 2 done (326 tests). A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
 ## Why
@@ -85,7 +85,7 @@ Tests mirror the folders.
 | --- | --- | --- |
 | 0 | Safety net | done |
 | 1 | Small shared helpers | done |
-| 2 | The memory module | |
+| 2 | The memory module | done |
 | 3 | Split `format.ts` | |
 | | Stop: `/dream tidy` on the real memory, review its proposals | |
 | 4 | Split `dream.ts` | |
@@ -125,6 +125,12 @@ buffer as the other git calls, where it had no timeout and node's 1 MB buffer.
 
 The path rules leave `format.ts` (`isPrivatePath`, `inMemory`, `inOwnMemory`, `valid*Path`,
 `notePath*`). Choosing the memory and walking both memories happen in one place.
+
+As built: `src/memory.ts` holds the path rules and `privacyOrder` (shared, then private when there
+is one), `rootFor` (a private or shared result) and `rootOf` (a memory path), both falling back to
+the shared memory. They replace `rootFor` in filing, `Review.rootOf`, `outcomeRoot` in `ideas.ts`,
+the friction root in `extension.ts`, and the loops in `listIdeas`, `listPending`, `ideaRel`, the
+loader, the run snapshot and the outcome summary. `validProjectKey` stays with the note format.
 
 ### 3. Split `format.ts`
 

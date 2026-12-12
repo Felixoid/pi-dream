@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type Candidate, type Idea, type Note, pathKind } from "./format.ts";
+import { type Candidate, type Idea, type Note } from "./format.ts";
+import { pathKind } from "./memory.ts";
 
 export type OutcomeSource = "review" | "filing" | "ideas" | "build" | "run";
 export type OutcomeResult = "approved" | "rejected" | "skipped" | "dropped" | "seen-again" | "done" | "discarded" | "applied" | "restored" | "built" | "failed" | "revised";

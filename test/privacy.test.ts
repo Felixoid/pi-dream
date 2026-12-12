@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { ensureLayout, loadConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
 import { ideaRel } from "../src/ideas.ts";
-import { inMemory, notePathBeside, pathKind, serializeCandidate, sha256, validBasisPath, validIdeaPath, validNotePath } from "../src/format.ts";
-import { memoriesOf, memoryFile } from "../src/memory.ts";
+import { serializeCandidate, sha256 } from "../src/format.ts";
+import { inMemory, memoriesOf, memoryFile, notePathBeside, pathKind, privacyOrder, rootFor, rootOf, validBasisPath, validIdeaPath, validNotePath } from "../src/memory.ts";
 import { sessionPrivacy } from "../src/privacy.ts";
 import { type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
@@ -207,4 +207,17 @@ test("an agent can name a private idea by its full path, its private/ path or it
 	assert.equal(ideaRel(memories, join(memories.shared, "ideas", "shared.md")), "ideas/shared.md");
 	assert.equal(ideaRel(memories, join(root, "elsewhere", "x.md")), undefined);
 	assert.equal(ideaRel({ shared: memories.shared }, "private/ideas/work-logs.md"), "private/ideas/work-logs.md", "the caller then finds no private memory");
+});
+
+test("both memories are walked shared first; a private result falls back to the shared memory when there is no private one", () => {
+	const both = { shared: "/mem", private: "/own" };
+	const sharedOnly = { shared: "/mem" };
+	assert.deepEqual(privacyOrder(both), [false, true]);
+	assert.deepEqual(privacyOrder(sharedOnly), [false]);
+	assert.equal(rootFor(both, true), "/own");
+	assert.equal(rootFor(both, false), "/mem");
+	assert.equal(rootFor(sharedOnly, true), "/mem");
+	assert.equal(rootOf(both, "private/ideas/x.md"), "/own");
+	assert.equal(rootOf(both, "ideas/x.md"), "/mem");
+	assert.equal(rootOf(sharedOnly, "private/ideas/x.md"), "/mem");
 });

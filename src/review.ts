@@ -9,14 +9,9 @@ import {
 	ideaTitle,
 	type IdeaFile,
 	type Note,
-	inMemory,
-	inOwnMemory,
-	isPrivatePath,
-	notePathBeside,
 	parseCandidate,
 	parseIdeaFile,
 	parseNote,
-	pathKind,
 	seenLine,
 	serializeIdeaFile,
 	serializeNote,
@@ -24,10 +19,9 @@ import {
 	sha256,
 	stripDatePrefix,
 	mergeSeen,
-	validNotePath,
 } from "./format.ts";
 import { closeIdea, type IdeaEntry, type IdeaStore, rewriteIdea } from "./ideas.ts";
-import { type Memories, memoryFile } from "./memory.ts";
+import { inMemory, inOwnMemory, isPrivatePath, type Memories, memoryFile, notePathBeside, pathKind, privacyOrder, rootOf, validNotePath } from "./memory.ts";
 import { appendOutcome, candidateKind, ideaEdits, noteEdits, type OutcomeResult, REJECT_REASONS } from "./outcomes.ts";
 
 export interface Pending {
@@ -43,7 +37,7 @@ export interface Pending {
 export async function listPending(memories: Memories): Promise<{ pending: Pending[]; warnings: string[] }> {
 	const pending: Pending[] = [];
 	const warnings: string[] = [];
-	for (const isPrivate of memories.private ? [false, true] : [false]) await listCandidates(memories, isPrivate, pending, warnings);
+	for (const isPrivate of privacyOrder(memories)) await listCandidates(memories, isPrivate, pending, warnings);
 	pending.sort((a, b) => a.order.localeCompare(b.order) || a.rel.localeCompare(b.rel));
 	return { pending, warnings };
 }
@@ -330,11 +324,6 @@ class Review {
 		return memoryFile(this.r.memories, rel);
 	}
 
-	/** The memory a candidate's results and outcome events go to: the private one for a private candidate. */
-	private rootOf(p: Pending): string {
-		return isPrivatePath(p.rel) && this.r.memories.private ? this.r.memories.private : this.r.memories.shared;
-	}
-
 	/** Rereads the candidate right before acting, so a candidate another host already handled is not applied twice. */
 	private async stillPending(p: Pending): Promise<boolean> {
 		const text = await readFile(this.path(p.rel), "utf8").catch(() => undefined);
@@ -366,7 +355,7 @@ class Review {
 
 	private async record(p: Pending, outcome: OutcomeResult, extra: { reason?: string; edits?: string[] } = {}): Promise<void> {
 		const c = p.candidate;
-		await appendOutcome(this.rootOf(p), this.r.host, {
+		await appendOutcome(rootOf(this.r.memories, p.rel), this.r.host, {
 			date: this.r.today,
 			source: "review",
 			outcome,
