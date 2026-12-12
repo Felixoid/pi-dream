@@ -70,7 +70,7 @@ function setup(builder: Partial<BuilderConfig> = {}) {
 	const planFile = join(root, "plan.json");
 	const env = { ...GIT_ENV, PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writeFakeBuilder(root)}`, FAKE_PLAN: planFile, FAKE_LOG: fakeLog };
 
-	const entry = async () => (await listIdeas(memoryRoot)).ideas[0]!;
+	const entry = async () => (await listIdeas({ shared: memoryRoot })).ideas[0]!;
 	const request = async (target: BuildTarget, rounds: Round[], extra: Partial<BuildRequest> = {}): Promise<BuildRequest> => {
 		writeFileSync(planFile, JSON.stringify({ rounds }));
 		return { entry: await entry(), target, related: [], config, now: new Date("2026-12-04T12:00:00"), installers: () => NO_INSTALLS, env, ...extra };
@@ -306,7 +306,7 @@ test("another round on a built idea gets the user's note, runs the check again a
 	t.config.builder.checks = { [t.repo]: FIXED_CHECK };
 	const first = built(await t.build(t.inRepo, [{ files: { [SKILL]: "broken\n" } }, { files: { [SKILL]: "still broken\n" } }, { files: { [SKILL]: "fixed\n" }, reply: REPLY }]));
 	assert.equal(first.build.check, "failed");
-	const entry = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	const entry = (await listIdeas({ shared: t.memoryRoot })).ideas[0]!;
 	const revised = built(await reviseBuild({ entry, note: "Write fixed into the skill.", config: t.config, now: new Date("2026-12-05T12:00:00"), env: t.env }).done);
 	assert.equal(revised.summary, "check passed after 1 round, not committed");
 	assert.equal(revised.folder, first.folder);
@@ -322,12 +322,12 @@ test("another round on a built idea gets the user's note, runs the check again a
 
 test("a failed extra round leaves the built idea as it was; an open idea cannot be revised", async () => {
 	const t = setup();
-	const open = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	const open = (await listIdeas({ shared: t.memoryRoot })).ideas[0]!;
 	const env = t.env;
 	assert.deepEqual(await reviseBuild({ entry: open, note: "x", config: t.config, now: new Date(), env }).done, { status: "not-started", error: "ideas/verify-sources.md is open, not built" });
 	built(await t.build(t.inRepo, [{ files: { [SKILL]: "new\n" } }, { exitCode: 3 }]));
 	const before = readFileSync(join(t.memoryRoot, "ideas", "verify-sources.md"), "utf8");
-	const entry = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	const entry = (await listIdeas({ shared: t.memoryRoot })).ideas[0]!;
 	const failed = await reviseBuild({ entry, note: "More.", config: t.config, now: new Date(), env }).done;
 	assert.equal(failed.status, "failed");
 	assert.equal(failed.status === "failed" && failed.recorded, false);
@@ -339,7 +339,7 @@ test("another round on a build made before JSON mode reads its unset settings as
 	const first = built(await t.build(t.inRepo, [{ files: { [SKILL]: "new\n" } }, { files: { [SKILL]: "newer\n" } }]));
 	const manifest = JSON.parse(readFileSync(join(first.folder, "run.json"), "utf8"));
 	writeFileSync(join(first.folder, "run.json"), JSON.stringify({ ...manifest, check: "none", model: "pi's default", thinking: "pi's default" }));
-	const entry = (await listIdeas(t.memoryRoot)).ideas[0]!;
+	const entry = (await listIdeas({ shared: t.memoryRoot })).ideas[0]!;
 	built(await reviseBuild({ entry, note: "Newer.", config: t.config, now: new Date("2026-12-05T12:00:00"), env: t.env }).done);
 	const argv = t.invocations()[1]!.argv;
 	assert.ok(!argv.includes("--model") && !argv.includes("--thinking"), argv.join(" "));

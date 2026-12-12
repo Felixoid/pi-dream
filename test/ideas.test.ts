@@ -277,7 +277,7 @@ test("discarding a build sends the idea back to open with the reason and shows t
 
 test("a finished build marks its idea built, dropping an old reason; a failed one keeps it open with the reason", async () => {
 	const t = setup();
-	const store = { memoryRoot: t.memoryRoot, host: "mc-fel", today: "2026-12-04" };
+	const store = { memories: { shared: t.memoryRoot }, host: "mc-fel", today: "2026-12-04" };
 	const text = t.write("ideas/idea.md", serializeIdeaFile({ status: "open", idea: LOCAL_IDEA, seen: [], reason: "rewrote the whole skill" }));
 	const entry = { rel: "ideas/idea.md", text, file: { status: "open" as const, idea: LOCAL_IDEA, seen: [], reason: "rewrote the whole skill" } };
 	const build = worktreeBuild(t.root);

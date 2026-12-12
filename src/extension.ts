@@ -27,6 +27,8 @@ import {
 	writeRunManifest,
 } from "./dream.ts";
 import { readMemory, renderMemory } from "./loader.ts";
+import { memoriesOf } from "./memory.ts";
+import { isPrivatePath } from "./format.ts";
 import type { WorkerResult } from "./worker.ts";
 import { acquireDreamLock } from "./lock.ts";
 import { projectKey } from "./project.ts";
@@ -182,8 +184,9 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				warnings.push(`memory root ${config.memoryRoot} is unavailable (its parent folder does not exist); no memory loaded`);
 			} else if (existsSync(config.memoryRoot)) {
 				try {
-					const memory = await readMemory(config.memoryRoot, await projectKey(ctx.cwd, config.home));
-					const rendered = renderMemory(memory, config.memoryRoot, config.budgetBytes);
+					const memories = memoriesOf(config);
+					const memory = await readMemory(memories, await projectKey(ctx.cwd, config.home));
+					const rendered = renderMemory(memory, memories, config.budgetBytes);
 					memoryText = rendered.text;
 					warnings.push(...memory.warnings, ...rendered.warnings);
 				} catch (error) {
@@ -259,7 +262,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			description: "Build an approved tooling idea in its own checkout (/dream-build [<slug>] [--in <dir>] [--base <ref>] [--model provider/model] [--thinking level] | cancel | update)",
 			getArgumentCompletions: async (prefix) => {
 				const { config } = loadConfig(options);
-				return buildCompletions(prefix, await buildSlugs(config.memoryRoot), models, await workerModelsFor(config.workerExtensions));
+				return buildCompletions(prefix, await buildSlugs(memoriesOf(config)), models, await workerModelsFor(config.workerExtensions));
 			},
 			handler: async (args, ctx) => {
 				const parsed = parseBuildArgs(args);
@@ -303,7 +306,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				const cfg = await commandConfig(ctx);
 				if (!cfg) return;
 				const deps = buildDeps(ctx, cfg);
-				await runIdeas(ctx, cfg.memoryRoot, localDate(now()), cfg.host, (c, _store, entry) => openReview(c, entry, deps));
+				await runIdeas(ctx, memoriesOf(cfg), localDate(now()), cfg.host, (c, _store, entry) => openReview(c, entry, deps));
 			},
 		});
 
@@ -318,7 +321,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			}),
 			async execute(_toolCallId, params) {
 				const { config } = loadConfig(options);
-				const text = await finishIdea({ memoryRoot: config.memoryRoot, host: config.host, today: localDate(now()) }, params.idea, params.summary);
+				const text = await finishIdea({ memories: memoriesOf(config), host: config.host, today: localDate(now()) }, params.idea, params.summary);
 				return { content: [{ type: "text", text }], details: {} };
 			},
 		});
@@ -341,7 +344,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		if (!ctx.hasUI) return;
 		const cfg = await commandConfig(ctx);
 		if (!cfg) return;
-		await runReview({ ctx, memoryRoot: cfg.memoryRoot, today: localDate(now()), host: cfg.host });
+		await runReview({ ctx, memories: memoriesOf(cfg), today: localDate(now()), host: cfg.host });
 	}
 
 	async function startDream(ctx: ExtensionContext, args: DreamArgs): Promise<void> {
@@ -390,7 +393,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		}
 		const filing = await fileCandidates(plan, cfg, now());
 		await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped });
-		const lines = [`pi-dream: the tidy filed ${filing.filed.length} proposal${filing.filed.length === 1 ? "" : "s"} in candidates/${cfg.host}/; review with /dream-review.`];
+		const lines = [`pi-dream: the tidy filed ${filing.filed.length} proposal${filing.filed.length === 1 ? "" : "s"} in candidates/${cfg.host}/${privateCount(filing.filed)}; review with /dream-review.`];
 		if (filing.dropped.length > 0) lines.push(`Dropped ${filing.dropped.length}:`, ...filing.dropped.map((d) => `- ${d.file}: ${d.reason}`));
 		lines.push(`Run folder: ${plan.dir}`);
 		tell(ctx, lines.join("\n"), filing.dropped.length > 0 ? "warning" : "info");
@@ -516,14 +519,17 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				}
 				const filing = await fileCandidates(plan, cfg, now());
 				const reply = await readFile(join(plan.dir, "worker.log"), "utf8").catch(() => "");
-				await recordSkippedFriction(cfg.memoryRoot, cfg.host, localDate(now()), reply);
+				// Friction groups name tools; after a private session they may name internal ones.
+				const ownMemory = memoriesOf(cfg).private;
+				const frictionRoot = ownMemory && plan.entries.some((e) => e.transcript.private) ? ownMemory : cfg.memoryRoot;
+				await recordSkippedFriction(frictionRoot, cfg.host, localDate(now()), reply);
 				const digested = new Set(result.digested);
 				const sessions = plan.entries.filter((e) => digested.has(e.transcript.sessionId)).map((e) => e.session);
 				const { state: latest } = await loadState(stateFile);
 				await markDreamed(stateFile, latest, sessions, plan.id, now());
 				await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped, seenAgain: filing.seenAgain });
 				const lines = [
-					`pi-dream: filed ${filing.filed.length} candidate${filing.filed.length === 1 ? "" : "s"} in candidates/${cfg.host}/; review with /dream-review.`,
+					`pi-dream: filed ${filing.filed.length} candidate${filing.filed.length === 1 ? "" : "s"} in candidates/${cfg.host}/${privateCount(filing.filed)}; review with /dream-review.`,
 				];
 				if (filing.seenAgain.length > 0) lines.push(`Seen again, updated without review: ${filing.seenAgain.join(", ")}.`);
 				lines.push(readingLine(plan.entries.length, sessions.length, coverage));
@@ -559,6 +565,12 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			await Promise.all([running?.finished, building?.finished]);
 		},
 	};
+}
+
+/** The part of filed candidates that went to the private memory, said only when there is one. */
+function privateCount(filed: readonly string[]): string {
+	const n = filed.filter(isPrivatePath).length;
+	return n > 0 ? `, ${n} of them in the private memory, which never syncs` : "";
 }
 
 /** How much of the transcripts the workers saw; sessions without a digest stay new for the next dream. */

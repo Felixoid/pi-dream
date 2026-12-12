@@ -3,6 +3,7 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { IdeaBuild } from "./format.ts";
 import { listIdeas } from "./ideas.ts";
+import type { Memories } from "./memory.ts";
 import { isInside, realPath } from "./paths.ts";
 import { git } from "./project.ts";
 
@@ -54,7 +55,7 @@ export async function removeBuild(build: IdeaBuild): Promise<void> {
 }
 
 /** The build folders of ideas still built: work the user has not reviewed, which pruning keeps. */
-export async function builtFolders(memoryRoot: string): Promise<Set<string>> {
-	const { ideas } = await listIdeas(memoryRoot);
+export async function builtFolders(memories: Memories): Promise<Set<string>> {
+	const { ideas } = await listIdeas(memories);
 	return new Set(ideas.flatMap((i) => (i.file.status === "built" && i.file.build ? [i.file.build.folder] : [])));
 }

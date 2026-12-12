@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { removeBuild } from "./build-folders.ts";
 import { writeChangeDiff } from "./copy.ts";
 import type { IdeaBuild, IdeaFile } from "./format.ts";
-import { buildReport, CHANGED_ELSEWHERE, cleanupCommands, closeIdea, discardBuild, type IdeaEntry, type IdeaStore, landCopy, rewriteIdea } from "./ideas.ts";
+import { buildReport, CHANGED_ELSEWHERE, cleanupCommands, closeIdea, discardBuild, type IdeaEntry, type IdeaStore, landCopy, outcomeRoot, rewriteIdea } from "./ideas.ts";
 import { LandConflict, type LandResult, landWorktree, landWorktreeWithMarkers, worktreeDiff } from "./land.ts";
 import { appendOutcome } from "./outcomes.ts";
 import { ideaTitle } from "./review.ts";
@@ -62,7 +62,7 @@ async function showDiff(ctx: ExtensionContext, entry: IdeaEntry, build: IdeaBuil
 async function markApplied(store: IdeaStore, entry: IdeaEntry, build: IdeaBuild): Promise<IdeaEntry | undefined> {
 	const file: IdeaFile = { ...entry.file, updated: store.today, build: { ...build, applied: true } };
 	const rewritten = await rewriteIdea(store, entry, file);
-	if (rewritten) await appendOutcome(store.memoryRoot, store.host, { date: store.today, source: "build", outcome: "applied", kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
+	if (rewritten) await appendOutcome(outcomeRoot(store, entry.rel), store.host, { date: store.today, source: "build", outcome: "applied", kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
 	return rewritten;
 }
 

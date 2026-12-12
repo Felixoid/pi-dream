@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DreamConfig, rulesFile } from "./config.ts";
 import { type NoteText, readNoteFile, writeAtomic, writeUnique } from "./files.ts";
@@ -8,7 +8,10 @@ import {
 	type Candidate,
 	type Evidence,
 	type MergeSource,
+	inMemory,
+	isPrivatePath,
 	notePath,
+	notePathBeside,
 	parseCandidate,
 	parseIdeaFile,
 	seenLine,
@@ -21,6 +24,7 @@ import {
 	validIdeaPath,
 	validNotePath,
 } from "./format.ts";
+import { type Memories, memoriesOf, memoryFile } from "./memory.ts";
 import { appendOutcome, candidateKind, readOutcomes, renderOutcomes } from "./outcomes.ts";
 import { type ContextFile, digestPrompt, digestTask, tidyPrompt, tidyTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
@@ -31,7 +35,7 @@ const GUARD = fileURLToPath(new URL("./guard.ts", import.meta.url));
 export const VERBATIM_WORDS = 12;
 const MAX_CANDIDATE_BYTES = 64 * 1024;
 /** Run folder content that holds session text or copies of the shared memory; deleted once a run ends. */
-const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected", "ideas", "context", "digests", "coverage.jsonl"];
+const RUN_SCRATCH = ["transcripts", "notes", "candidates", "rejected", "ideas", "private", "context", "digests", "coverage.jsonl"];
 /** Memory folders the worker gets a copy of. */
 const MEMORY_COPIES = ["notes", "candidates", "rejected", "ideas"];
 /** A transcript counts as read in full when the worker saw at least this share of its lines. */
@@ -96,14 +100,21 @@ async function copyNotes(from: string, to: string): Promise<void> {
 	}
 }
 
-/** Creates the run folder: transcripts within the limits, a snapshot of the shared memory, the prompt and the output folder. */
+/** The memory snapshot a worker reads: the shared memory at the top of the run folder, the private one under private/. */
+async function copyMemory(config: DreamConfig, runDir: string): Promise<void> {
+	for (const dir of MEMORY_COPIES) await copyNotes(join(config.memoryRoot, dir), join(runDir, dir));
+	const own = memoriesOf(config).private;
+	if (own) for (const dir of MEMORY_COPIES) await copyNotes(join(own, dir), join(runDir, "private", dir));
+}
+
+/** Creates the run folder: transcripts within the limits, a snapshot of both memories, the prompt and the output folder. */
 export async function prepareDream(config: DreamConfig, eligible: SessionFile[], now: Date, extra: { tooling?: string } = {}): Promise<DreamPlan> {
 	const run = await createRunFolder(config, now);
 	try {
 		const entries: DreamEntry[] = [];
 		let bytes = 0;
 		for (const session of eligible.slice(0, config.maxSessionsPerDream)) {
-			const transcript = await prepareTranscript(session.path, { cap: config.toolResultCap, home: config.home });
+			const transcript = await prepareTranscript(session.path, { cap: config.toolResultCap, home: config.home, paths: config });
 			const size = Buffer.byteLength(transcript.text);
 			if (entries.length > 0 && bytes + size > config.maxDreamBytes) break;
 			entries.push({ session, transcript });
@@ -111,7 +122,7 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 		}
 		await mkdir(join(run.dir, "transcripts"));
 		for (const { transcript: t } of entries) await writeFile(join(run.dir, "transcripts", `${t.sessionId}.md`), t.text, { mode: 0o600 });
-		for (const dir of MEMORY_COPIES) await copyNotes(join(config.memoryRoot, dir), join(run.dir, dir));
+		await copyMemory(config, run.dir);
 		const context = await writeContext(run.dir, config, extra.tooling);
 		const outDir = join(run.dir, "out");
 		const digestDir = join(run.dir, "digests");
@@ -122,6 +133,7 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 			sessionId: t.sessionId,
 			date: t.date,
 			...(t.project ? { project: t.project } : {}),
+			...(t.private ? { private: true } : {}),
 		});
 		const batches: DigestBatch[] = [];
 		for (const [index, batch] of batchEntries(entries, (e) => Buffer.byteLength(e.transcript.text), config.digestBatchBytes).entries()) {
@@ -137,6 +149,7 @@ export async function prepareDream(config: DreamConfig, eligible: SessionFile[],
 			verbatimWords: VERBATIM_WORDS,
 			transcripts: entries.map(ref),
 			context,
+			privateMemory: memoriesOf(config).private !== undefined,
 		});
 		await writeFile(join(run.dir, "prompt.md"), prompt);
 		const plan: DreamPlan = { id: run.id, dir: run.dir, outDir, digestDir, entries, batches, waiting: eligible.length - entries.length, bytes };
@@ -161,7 +174,10 @@ async function writeContext(runDir: string, config: DreamConfig, tooling: string
 		await writeFile(join(runDir, "context", "tooling.md"), tooling);
 		context.push({ file: "context/tooling.md", about: "the user's skills, prompt templates and extensions, and who owns each" });
 	}
-	const outcomes = renderOutcomes(await readOutcomes(config.memoryRoot), OUTCOME_WINDOW);
+	const own = memoriesOf(config).private;
+	const events = [...(await readOutcomes(config.memoryRoot)), ...(own ? await readOutcomes(own) : [])];
+	// Stable, so events of one day keep the order each log wrote them in.
+	const outcomes = renderOutcomes(events.sort((a, b) => a.date.localeCompare(b.date)), OUTCOME_WINDOW);
 	if (outcomes) {
 		await writeFile(join(runDir, "context", "outcomes.md"), outcomes);
 		context.push({ file: "context/outcomes.md", about: "how past proposals fared: what the user rejected and why, what they edited, what filing dropped" });
@@ -191,11 +207,12 @@ async function countFiles(dir: string, keep: (text: string) => boolean): Promise
 export async function prepareTidy(config: DreamConfig, now: Date, extra: { tooling?: string } = {}): Promise<{ plan: DreamPlan; scope: TidyScope }> {
 	const run = await createRunFolder(config, now);
 	try {
-		for (const dir of MEMORY_COPIES) await copyNotes(join(config.memoryRoot, dir), join(run.dir, dir));
+		await copyMemory(config, run.dir);
 		const context = await writeContext(run.dir, config, extra.tooling);
 		const outDir = join(run.dir, "out");
 		await mkdir(outDir);
-		await writeFile(join(run.dir, "prompt.md"), tidyPrompt({ runDir: run.dir, outDir, today: localDate(now), context, maxCandidates: config.maxCandidatesPerDream }));
+		const privateMemory = memoriesOf(config).private !== undefined;
+		await writeFile(join(run.dir, "prompt.md"), tidyPrompt({ runDir: run.dir, outDir, today: localDate(now), context, maxCandidates: config.maxCandidatesPerDream, privateMemory }));
 		const plan: DreamPlan = { id: run.id, dir: run.dir, outDir, digestDir: join(run.dir, "digests"), entries: [], batches: [], waiting: 0, bytes: 0 };
 		const scope = {
 			notes: await countFiles(join(run.dir, "notes"), (text) => !/^status: retired$/m.test(text)),
@@ -396,8 +413,8 @@ export interface FilingResult {
  * Applies a support straight to its note: it only adds `seen` lines, so it needs no review. Returns
  * false when the note changed or vanished since the worker read it; the support is then filed for review.
  */
-async function applySupport(memoryRoot: string, candidate: Candidate, today: string): Promise<boolean> {
-	const path = join(memoryRoot, candidate.target!);
+async function applySupport(memories: Memories, candidate: Candidate, today: string): Promise<boolean> {
+	const path = memoryFile(memories, candidate.target!);
 	const current = await readNoteFile(path);
 	if (!current?.note || sha256(current.text) !== candidate.targetSha256) return false;
 	const note = { ...current.note, seen: mergeSeen(current.note.seen, candidate.evidence.map(seenLine)), updated: today };
@@ -533,8 +550,19 @@ async function resolveIdeaFile(candidate: Candidate, ctx: ValidationContext): Pr
 	return undefined;
 }
 
+/**
+ * A candidate is private when it cites a private session, or names a file in the private memory: what
+ * it teaches comes from private work, so it is filed, logged and applied there.
+ */
+function isPrivateCandidate(c: Candidate, transcripts: ReadonlyMap<string, Transcript>): boolean {
+	if (c.evidence.some((e) => transcripts.get(e.session)?.private)) return true;
+	const paths = [c.target, c.file, ...(c.sources ?? []).map((s) => s.path), ...(c.absorbs ?? []).map((a) => a.path), ...(c.basis ?? [])];
+	return paths.some((path) => path !== undefined && isPrivatePath(path));
+}
+
 interface ValidationContext {
 	config: DreamConfig;
+	memories: Memories;
 	transcripts: Map<string, Transcript>;
 	snapshot: Snapshot;
 	verbatim: VerbatimCheck;
@@ -542,7 +570,7 @@ interface ValidationContext {
 }
 
 /** Checks one worker output and fills in what the code knows better than the model; returns the candidate or why it was dropped. */
-async function validate(text: string, slug: string, ctx: ValidationContext): Promise<Candidate | string> {
+async function validate(text: string, slug: string, ctx: ValidationContext): Promise<{ candidate: Candidate; isPrivate: boolean } | string> {
 	if (Buffer.byteLength(text) > MAX_CANDIDATE_BYTES) return `larger than ${MAX_CANDIDATE_BYTES} bytes`;
 	const parsed = parseCandidate(text);
 	if (!parsed.ok) return `invalid: ${parsed.error}`;
@@ -557,10 +585,12 @@ async function validate(text: string, slug: string, ctx: ValidationContext): Pro
 		evidence.push({ ...e, host: ctx.config.host, date: transcript.date });
 	}
 	candidate.evidence = evidence.filter((e, i) => evidence.findIndex((o) => o.session === e.session && o.entry === e.entry) === i);
+	const isPrivate = isPrivateCandidate(candidate, ctx.transcripts);
+	if (isPrivate && !ctx.memories.private) return "names a file in the private memory, but no privatePaths are set";
 
 	const basis = await basisError(candidate, ctx);
 	if (basis) return basis;
-	const targetError = await resolveTargets(candidate, slug, await startingSeen(candidate, ctx), ctx);
+	const targetError = await resolveTargets(candidate, slug, await startingSeen(candidate, ctx), ctx, isPrivate);
 	if (targetError) return targetError;
 
 	const prose = [
@@ -574,10 +604,10 @@ async function validate(text: string, slug: string, ctx: ValidationContext): Pro
 	const copied = ctx.verbatim.find(prose);
 	if (copied) return `copies ${VERBATIM_WORDS} or more words from a transcript: "${copied}"`;
 	if (findSecret(serializeCandidate(candidate))) return "contains something that looks like a secret";
-	return candidate;
+	return { candidate, isPrivate };
 }
 
-async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: string[], ctx: ValidationContext): Promise<string | undefined> {
+async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: string[], ctx: ValidationContext, isPrivate: boolean): Promise<string | undefined> {
 	const note = candidate.note;
 	if (note) note.updated = ctx.today;
 	switch (candidate.action) {
@@ -587,7 +617,7 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			for (const path of candidate.basis ?? []) for (const p of (await ctx.snapshot.read(path))?.note?.projects ?? []) known.add(p);
 			const unknown = note.kind === "project" ? note.projects?.find((p) => !known.has(p)) : undefined;
 			if (unknown) return `project ${unknown} is not the project of any dreamed session or basis note`;
-			const path = notePath(note, candidate.target ? basename(candidate.target, ".md") : slug);
+			const path = inMemory(candidate.target ? notePathBeside(note, candidate.target) : notePath(note, slug), isPrivate);
 			if (!validNotePath(path)) return `${path} is not a note path under notes/`;
 			if (await ctx.snapshot.read(path)) return `${path} already exists; propose support, revise or merge instead`;
 			candidate.target = path;
@@ -602,7 +632,7 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			candidate.targetSha256 = sha256(target.text);
 			if (candidate.action === "revise" && note) {
 				// A revise may move the note to another kind; it must not land on a note that exists.
-				const moved = notePath(note, basename(candidate.target!, ".md"));
+				const moved = notePathBeside(note, candidate.target!);
 				if (moved !== candidate.target && (await ctx.snapshot.read(moved))) return `${moved} already exists; propose a merge instead`;
 				note.seen = mergeSeen(target.note?.seen ?? [], evidenceSeen);
 			}
@@ -620,7 +650,7 @@ async function resolveTargets(candidate: Candidate, slug: string, evidenceSeen: 
 			}
 			const target = candidate.target!;
 			if (!sources.some((s) => s.path === target) && (await ctx.snapshot.read(target))) return `${target} already exists and is not one of the sources`;
-			if (notePath(note, basename(target, ".md")) !== target) return `the merged note's kind does not match ${target}`;
+			if (notePathBeside(note, target) !== target) return `the merged note's kind does not match ${target}`;
 			candidate.sources = sources;
 			note.seen = mergeSeen(...seen, evidenceSeen);
 			return undefined;
@@ -638,22 +668,27 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 	const names = (await readdir(plan.outDir).catch(() => [] as string[])).filter((n) => n.endsWith(".md")).sort();
 	const snapshot = await loadSnapshot(plan.dir);
 	const transcripts = plan.entries.map((e) => e.transcript);
+	const memories = memoriesOf(config);
 	const ctx: ValidationContext = {
 		config,
+		memories,
 		transcripts: new Map(transcripts.map((t) => [t.sessionId, t])),
 		snapshot,
 		verbatim: new VerbatimCheck(transcripts, snapshot.texts),
 		today: localDate(now),
 	};
-	const dir = join(config.memoryRoot, "candidates", config.host);
+	// Where a candidate goes and is logged; one too broken to tell is private when the run read any private session.
+	const rootFor = (isPrivate: boolean) => (isPrivate && memories.private ? memories.private : memories.shared);
+	const runIsPrivate = transcripts.some((t) => t.private);
 	const result: FilingResult = { filed: [], dropped: [], seenAgain: [] };
-	const record = (event: { outcome: "dropped" | "seen-again"; kind: string; action?: string; subject: string; reason?: string }) =>
-		appendOutcome(config.memoryRoot, config.host, { date: ctx.today, source: "filing", ...event });
+	const record = (isPrivate: boolean, event: { outcome: "dropped" | "seen-again"; kind: string; action?: string; subject: string; reason?: string }) =>
+		appendOutcome(rootFor(isPrivate), config.host, { date: ctx.today, source: "filing", ...event });
 	const drop = async (name: string, reason: string, raw?: string) => {
 		result.dropped.push({ file: name, reason });
 		const parsed = raw === undefined ? undefined : parseCandidate(raw);
 		const known = parsed?.ok ? { kind: candidateKind(parsed.candidate), action: parsed.candidate.action } : { kind: "unknown" };
-		await record({ outcome: "dropped", ...known, subject: slugify(stripDatePrefix(name)), reason });
+		const isPrivate = parsed?.ok ? isPrivateCandidate(parsed.candidate, ctx.transcripts) : runIsPrivate;
+		await record(isPrivate, { outcome: "dropped", ...known, subject: slugify(stripDatePrefix(name)), reason });
 	};
 	for (const name of names) {
 		const slug = slugify(stripDatePrefix(name));
@@ -662,11 +697,12 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 			await drop(name, `over the limit of ${config.maxCandidatesPerDream} candidates per dream`, raw instanceof Error ? undefined : raw);
 			continue;
 		}
-		const outcome = raw instanceof Error ? `could not be read: ${raw.message}` : await validate(raw, slug, ctx);
-		if (typeof outcome === "string") {
-			await drop(name, outcome, raw instanceof Error ? undefined : raw);
+		const valid = raw instanceof Error ? `could not be read: ${raw.message}` : await validate(raw, slug, ctx);
+		if (typeof valid === "string") {
+			await drop(name, valid, raw instanceof Error ? undefined : raw);
 			continue;
 		}
+		const { candidate: outcome, isPrivate } = valid;
 		outcome.created = now.toISOString();
 		const text = serializeCandidate(outcome);
 		const check = parseCandidate(text);
@@ -675,13 +711,13 @@ export async function fileCandidates(plan: DreamPlan, config: DreamConfig, now: 
 			continue;
 		}
 		try {
-			if (outcome.action === "support" && (await applySupport(config.memoryRoot, outcome, ctx.today))) {
+			if (outcome.action === "support" && (await applySupport(memories, outcome, ctx.today))) {
 				result.seenAgain.push(outcome.target!);
-				await record({ outcome: "seen-again", kind: candidateKind(outcome), action: "support", subject: outcome.target! });
+				await record(isPrivate, { outcome: "seen-again", kind: candidateKind(outcome), action: "support", subject: outcome.target! });
 				continue;
 			}
-			const filed = await writeUnique(dir, `${ctx.today}-${slug}`, text);
-			result.filed.push(`candidates/${config.host}/${filed}`);
+			const filed = await writeUnique(join(rootFor(isPrivate), "candidates", config.host), `${ctx.today}-${slug}`, text);
+			result.filed.push(inMemory(`candidates/${config.host}/${filed}`, isPrivate));
 		} catch (error) {
 			throw new FilingError((error as Error).message, result);
 		}

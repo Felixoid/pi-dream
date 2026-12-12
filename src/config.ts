@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir, hostname as osHostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { isInside, realPath } from "./paths.ts";
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
@@ -24,7 +25,7 @@ export const NUMERIC_DEFAULTS = {
 export type NumericKey = keyof typeof NUMERIC_DEFAULTS;
 export const NUMERIC_KEYS = Object.keys(NUMERIC_DEFAULTS) as NumericKey[];
 export const DEFAULT_SKIP_PREFIXES = ["agent_team "];
-const KNOWN_KEYS = new Set<string>(["host", "sessionsDir", "skipSessionNamePrefixes", "model", "thinking", "workerExtensions", "builder", ...NUMERIC_KEYS]);
+const KNOWN_KEYS = new Set<string>(["host", "sessionsDir", "skipSessionNamePrefixes", "model", "thinking", "workerExtensions", "builder", "privatePaths", "publicPaths", "privateMemory", ...NUMERIC_KEYS]);
 
 export const BUILDER_GIT = ["read", "full"] as const;
 export const BUILDER_FINISH = ["leave", "commit"] as const;
@@ -60,6 +61,11 @@ export interface DreamConfig extends Record<NumericKey, number> {
 	memoryRoot: string;
 	/** True when the memory root is the default one inside the dream dir, which pi-dream may create. */
 	memoryRootIsDefault: boolean;
+	/** Where lessons from private sessions live; never inside the shared memory, which syncs. */
+	privateMemoryRoot: string;
+	/** Sessions started inside one of these folders are private, unless a more specific public path holds them. */
+	privatePaths: string[];
+	publicPaths: string[];
 	host: string;
 	sessionsDir: string;
 	/** Sessions whose name starts with one of these are subagent children with their own prompts, and are not dreamed. */
@@ -238,6 +244,21 @@ function setBuilderField(builder: BuilderConfig, key: keyof BuilderConfig, value
 	return true;
 }
 
+/** PI_DREAM_PRIVATE_MEMORY, else `privateMemory` from the settings, else `<dream dir>/private-memory`. */
+function privateMemoryRoot(env: Record<string, string | undefined>, configured: unknown, dirs: Dirs): string {
+	if (env.PI_DREAM_PRIVATE_MEMORY) return expandHome(env.PI_DREAM_PRIVATE_MEMORY, dirs.home);
+	if (typeof configured === "string" && configured.trim()) return expandHome(configured.trim(), dirs.home);
+	return join(dirs.dreamDir, "private-memory");
+}
+
+/** A list of folders, `~` expanded; anything else warns and gives none. */
+function pathList(value: unknown, key: string, file: string, home: string, warnings: string[]): string[] {
+	if (value === undefined) return [];
+	if (Array.isArray(value) && value.every((v) => typeof v === "string" && v.trim() !== "")) return value.map((p) => expandHome(p.trim(), home));
+	warnings.push(`${file}: ${key} must be a list of folders, using none`);
+	return [];
+}
+
 export function loadConfig(environment: Environment = {}): { config: DreamConfig; warnings: string[] } {
 	const dirs = resolveDirs(environment);
 	const env = environment.env ?? process.env;
@@ -251,6 +272,9 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 		dreamDir: dirs.dreamDir,
 		memoryRoot: dirs.memoryRoot,
 		memoryRootIsDefault: dirs.memoryRoot === dirs.defaultMemory,
+		privateMemoryRoot: privateMemoryRoot(env, raw.privateMemory, dirs),
+		privatePaths: pathList(raw.privatePaths, "privatePaths", file, dirs.home, warnings),
+		publicPaths: pathList(raw.publicPaths, "publicPaths", file, dirs.home, warnings),
 		host: shortHost(typeof raw.host === "string" ? raw.host : (environment.hostname ?? osHostname())),
 		sessionsDir: env.PI_CODING_AGENT_SESSION_DIR ? expandHome(env.PI_CODING_AGENT_SESSION_DIR, dirs.home) : (configuredSessions ?? join(dirs.agentDir, "sessions")),
 		skipSessionNamePrefixes: [...DEFAULT_SKIP_PREFIXES],
@@ -293,9 +317,22 @@ export function memoryRootUsable(config: DreamConfig): boolean {
 	return config.memoryRootIsDefault || existsSync(config.memoryRoot) || existsSync(dirname(config.memoryRoot));
 }
 
+const MEMORY_LAYOUT = (host: string) => ["notes/core", "notes/situational", "notes/project", `candidates/${host}`, "rejected", "ideas"];
+
+/** Why the private memory cannot be used: it must not sit inside the shared memory, which syncs, nor hold it. */
+export function privateMemoryProblem(config: DreamConfig): string | undefined {
+	const shared = realPath(config.memoryRoot);
+	const own = realPath(config.privateMemoryRoot);
+	if (isInside(shared, own)) return `private memory ${config.privateMemoryRoot} is inside the shared memory ${config.memoryRoot}, which syncs; move it out with privateMemory or PI_DREAM_PRIVATE_MEMORY`;
+	if (isInside(own, shared)) return `the shared memory ${config.memoryRoot} is inside the private memory ${config.privateMemoryRoot}; keep them apart`;
+	return undefined;
+}
+
 export async function ensureLayout(config: DreamConfig): Promise<void> {
 	if (!memoryRootUsable(config)) throw new Error(`memory root ${config.memoryRoot}: its parent folder does not exist`);
-	for (const dir of ["notes/core", "notes/situational", "notes/project", `candidates/${config.host}`, "rejected", "ideas"]) {
-		await mkdir(join(config.memoryRoot, dir), { recursive: true });
-	}
+	for (const dir of MEMORY_LAYOUT(config.host)) await mkdir(join(config.memoryRoot, dir), { recursive: true });
+	if (config.privatePaths.length === 0) return;
+	const problem = privateMemoryProblem(config);
+	if (problem) throw new Error(problem);
+	for (const dir of MEMORY_LAYOUT(config.host)) await mkdir(join(config.privateMemoryRoot, dir), { recursive: true, mode: 0o700 });
 }

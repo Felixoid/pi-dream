@@ -43,5 +43,5 @@ test("the folders in use are those of built ideas only", async () => {
 	writeFileSync(join(root, "ideas", "a.md"), serializeIdeaFile({ status: "built", idea, seen: [], build: build("/b/1") }));
 	writeFileSync(join(root, "ideas", "b.md"), serializeIdeaFile({ status: "done", idea, seen: [], build: build("/b/2") }));
 	writeFileSync(join(root, "ideas", "c.md"), serializeIdeaFile({ status: "open", idea, seen: [] }));
-	assert.deepEqual(await builtFolders(root), new Set(["/b/1"]));
+	assert.deepEqual(await builtFolders({ shared: root }), new Set(["/b/1"]));
 });

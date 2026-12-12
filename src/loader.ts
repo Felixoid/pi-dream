@@ -1,5 +1,5 @@
-import { join } from "node:path";
-import { type NoteFile, readNotes } from "./format.ts";
+import { inMemory, type NoteFile, readNotes } from "./format.ts";
+import { type Memories, memoryFile } from "./memory.ts";
 
 export interface Memory {
 	projectKey?: string;
@@ -9,14 +9,23 @@ export interface Memory {
 	warnings: string[];
 }
 
-export async function readMemory(memoryRoot: string, projectKey: string | undefined): Promise<Memory> {
+/** One kind of note from both memories; a private note's path says `private/`. */
+async function readBoth(memories: Memories, folder: string): Promise<{ notes: NoteFile[]; warnings: string[] }> {
+	const shared = await readNotes(memories.shared, folder);
+	if (!memories.private) return shared;
+	const own = await readNotes(memories.private, folder);
+	const marked = own.notes.map((f) => ({ ...f, path: inMemory(f.path, true) }));
+	return { notes: [...shared.notes, ...marked], warnings: [...shared.warnings, ...own.warnings] };
+}
+
+export async function readMemory(memories: Memories, projectKey: string | undefined): Promise<Memory> {
 	const active = (files: NoteFile[]) => files.filter((f) => f.note.status === "active");
-	const core = await readNotes(memoryRoot, "notes/core");
-	const situational = await readNotes(memoryRoot, "notes/situational");
+	const core = await readBoth(memories, "notes/core");
+	const situational = await readBoth(memories, "notes/situational");
 	const warnings = [...core.warnings, ...situational.warnings];
 	let projectNotes: NoteFile[] = [];
 	if (projectKey) {
-		const read = await readNotes(memoryRoot, "notes/project");
+		const read = await readBoth(memories, "notes/project");
 		warnings.push(...read.warnings);
 		projectNotes = read.notes.filter((f) => f.note.projects?.includes(projectKey));
 	}
@@ -33,12 +42,12 @@ function full(file: NoteFile): string {
 	return `### ${file.path}\n${file.note.body.trim()}`;
 }
 
-function indexLine(memoryRoot: string, file: NoteFile): string {
-	return `- ${join(memoryRoot, file.path)}: ${file.note.when ?? "(no when line)"}`;
+function indexLine(memories: Memories, file: NoteFile): string {
+	return `- ${memoryFile(memories, file.path)}: ${file.note.when ?? "(no when line)"}`;
 }
 
 /** Renders the prompt section, or undefined when there is nothing to load. */
-export function renderMemory(memory: Memory, memoryRoot: string, budgetBytes: number): { text?: string; warnings: string[] } {
+export function renderMemory(memory: Memory, memories: Memories, budgetBytes: number): { text?: string; warnings: string[] } {
 	const { core, project, situational } = memory;
 	if (core.length + project.length + situational.length === 0) return { warnings: [] };
 	const parts: string[] = [INTRO];
@@ -58,12 +67,12 @@ export function renderMemory(memory: Memory, memoryRoot: string, budgetBytes: nu
 	if (inFull.length > 0) parts.push(`## Project notes for ${memory.projectKey}\n\n${inFull.map(full).join("\n\n")}`);
 	if (indexed.length > 0) {
 		parts.push(
-			`## More project notes for ${memory.projectKey}\n\nOver the memory budget; open one with read when it applies:\n${indexed.map((f) => indexLine(memoryRoot, f)).join("\n")}`,
+			`## More project notes for ${memory.projectKey}\n\nOver the memory budget; open one with read when it applies:\n${indexed.map((f) => indexLine(memories, f)).join("\n")}`,
 		);
 		warnings.push(`memory budget ${budgetBytes} bytes: listed as an index instead of in full: ${indexed.map((f) => f.path).join(", ")}`);
 	}
 	if (situational.length > 0) {
-		parts.push(`## Situational notes\n\nOpen one with read when its situation applies:\n${situational.map((f) => indexLine(memoryRoot, f)).join("\n")}`);
+		parts.push(`## Situational notes\n\nOpen one with read when its situation applies:\n${situational.map((f) => indexLine(memories, f)).join("\n")}`);
 	}
 	return { text: parts.join("\n\n"), warnings };
 }

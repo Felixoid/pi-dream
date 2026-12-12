@@ -1,6 +1,6 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname } from "node:path";
 import { type NoteText, readNoteFile, writeAtomic, writeUnique } from "./files.ts";
 import {
 	type Candidate,
@@ -9,7 +9,10 @@ import {
 	ideaTitle,
 	type IdeaFile,
 	type Note,
-	notePath,
+	inMemory,
+	inOwnMemory,
+	isPrivatePath,
+	notePathBeside,
 	parseCandidate,
 	parseIdeaFile,
 	parseNote,
@@ -24,6 +27,7 @@ import {
 	validNotePath,
 } from "./format.ts";
 import { closeIdea, type IdeaEntry, type IdeaStore, rewriteIdea } from "./ideas.ts";
+import { type Memories, memoryFile } from "./memory.ts";
 import { appendOutcome, candidateKind, ideaEdits, noteEdits, type OutcomeResult, REJECT_REASONS } from "./outcomes.ts";
 
 export interface Pending {
@@ -35,15 +39,23 @@ export interface Pending {
 	order: string;
 }
 
-export async function listPending(memoryRoot: string): Promise<{ pending: Pending[]; warnings: string[] }> {
+/** Pending candidates of both memories, oldest first; a private one's path says `private/`. */
+export async function listPending(memories: Memories): Promise<{ pending: Pending[]; warnings: string[] }> {
 	const pending: Pending[] = [];
 	const warnings: string[] = [];
-	const hosts = await readdir(join(memoryRoot, "candidates"), { withFileTypes: true }).catch(() => []);
+	for (const isPrivate of memories.private ? [false, true] : [false]) await listCandidates(memories, isPrivate, pending, warnings);
+	pending.sort((a, b) => a.order.localeCompare(b.order) || a.rel.localeCompare(b.rel));
+	return { pending, warnings };
+}
+
+async function listCandidates(memories: Memories, isPrivate: boolean, pending: Pending[], warnings: string[]): Promise<void> {
+	const folder = inMemory("candidates", isPrivate);
+	const hosts = await readdir(memoryFile(memories, folder), { withFileTypes: true }).catch(() => []);
 	for (const host of hosts.filter((h) => h.isDirectory())) {
-		const names = await readdir(join(memoryRoot, "candidates", host.name)).catch(() => [] as string[]);
+		const names = await readdir(memoryFile(memories, `${folder}/${host.name}`)).catch(() => [] as string[]);
 		for (const name of names.filter((n) => n.endsWith(".md"))) {
-			const rel = `candidates/${host.name}/${name}`;
-			const text = await readFile(join(memoryRoot, rel), "utf8").catch(() => undefined);
+			const rel = `${folder}/${host.name}/${name}`;
+			const text = await readFile(memoryFile(memories, rel), "utf8").catch(() => undefined);
 			if (text === undefined) continue;
 			const parsed = parseCandidate(text);
 			if (!parsed.ok) {
@@ -55,14 +67,12 @@ export async function listPending(memoryRoot: string): Promise<{ pending: Pendin
 			pending.push({ rel, host: host.name, text, candidate: parsed.candidate, order });
 		}
 	}
-	pending.sort((a, b) => a.order.localeCompare(b.order) || a.rel.localeCompare(b.rel));
-	return { pending, warnings };
 }
 
 type Current = NoteText;
 
-function readCurrent(memoryRoot: string, path: string): Promise<Current | undefined> {
-	return readNoteFile(join(memoryRoot, path));
+function readCurrent(memories: Memories, path: string): Promise<Current | undefined> {
+	return readNoteFile(memoryFile(memories, path));
 }
 
 function evidenceSeen(candidate: Candidate): string[] {
@@ -85,13 +95,13 @@ interface Assessment {
 	shown: Map<string, string | undefined>;
 }
 
-async function assess(memoryRoot: string, candidate: Candidate): Promise<Assessment> {
+async function assess(memories: Memories, candidate: Candidate): Promise<Assessment> {
 	const currents = new Map<string, Current>();
 	const gone: string[] = [];
 	const stale: string[] = [];
 	const shown = new Map<string, string | undefined>();
 	for (const path of requiredPaths(candidate)) {
-		const current = await readCurrent(memoryRoot, path);
+		const current = await readCurrent(memories, path);
 		shown.set(path, current && sha256(current.text));
 		if (!current) {
 			gone.push(path);
@@ -104,7 +114,7 @@ async function assess(memoryRoot: string, candidate: Candidate): Promise<Assessm
 	let conflict = false;
 	const target = candidate.target;
 	if (target && !shown.has(target)) {
-		const existing = await readCurrent(memoryRoot, target);
+		const existing = await readCurrent(memories, target);
 		shown.set(target, existing && sha256(existing.text));
 		conflict = existing !== undefined && (candidate.action === "new" || candidate.action === "merge");
 	}
@@ -166,6 +176,13 @@ export function lineDiff(before: string, after: string): string {
 	return out.join("\n");
 }
 
+/** The first lines of every review: where the candidate is, and whether it is private. */
+function reviewHead(p: Pending, index: number, total: number): string[] {
+	const line = `Review ${index} of ${total}: ${p.rel}`;
+	if (!isPrivatePath(p.rel)) return [line];
+	return [line, "Private: it rests on private sessions or files, so what it writes stays in the private memory, unless you approve it to shared."];
+}
+
 /** What a candidate rests on: transcript evidence, or for a tidy one the memory files it cites. */
 function grounds(c: Candidate): string[] {
 	if (c.origin === "tidy") return ["Basis (tidy, from the memory itself):", ...(c.basis ?? []).map((path) => `- ${path}`)];
@@ -174,12 +191,12 @@ function grounds(c: Candidate): string[] {
 
 function describe(p: Pending, index: number, total: number, state: Assessment, result: Note | undefined): string {
 	const c = p.candidate;
-	const head = [`Review ${index} of ${total}: ${p.rel}`];
+	const head = reviewHead(p, index, total);
 	const marks: string[] = [];
 	for (const path of state.gone) marks.push(`[gone: ${path} no longer exists]`);
 	for (const path of state.stale) marks.push(`[STALE: ${path} changed since the dream read it]`);
 	if (state.conflict) marks.push(`[conflict: ${c.target} already exists]`);
-	const moved = c.action === "revise" && result && c.target ? notePath(result, basename(c.target, ".md")) : undefined;
+	const moved = c.action === "revise" && result && c.target ? notePathBeside(result, c.target) : undefined;
 	const move = moved && moved !== c.target ? ` (moves to ${moved}; the old note is retired)` : "";
 	head.push(`${c.action} ${c.target ?? ""}${move} ${marks.join(" ")}`.trim());
 	head.push(`Rationale: ${c.rationale}`, ...grounds(c), "");
@@ -203,7 +220,7 @@ export { ideaTitle };
 function describeIdea(p: Pending, idea: Idea, index: number, total: number): string {
 	const c = p.candidate;
 	return [
-		`Review ${index} of ${total}: ${p.rel}`,
+		...reviewHead(p, index, total),
 		`Idea: ${ideaTitle(idea)}`,
 		`Rationale: ${c.rationale}`,
 		...grounds(c),
@@ -222,11 +239,11 @@ interface IdeaFiles {
 	shown: Map<string, string | undefined>;
 }
 
-async function assessIdeas(memoryRoot: string, c: Candidate): Promise<IdeaFiles> {
+async function assessIdeas(memories: Memories, c: Candidate): Promise<IdeaFiles> {
 	const files: IdeaFiles = { absorbed: [], gone: [], stale: [], shown: new Map() };
 	const wanted = [{ path: c.file!, sha256: c.fileSha256 }, ...(c.absorbs ?? [])];
 	for (const { path, sha256: expected } of wanted) {
-		const text = await readFile(join(memoryRoot, path), "utf8").catch(() => undefined);
+		const text = await readFile(memoryFile(memories, path), "utf8").catch(() => undefined);
 		files.shown.set(path, text === undefined ? undefined : sha256(text));
 		const parsed = text === undefined ? undefined : parseIdeaFile(text);
 		if (!parsed?.ok || parsed.file.status !== "open") {
@@ -252,7 +269,7 @@ function ideaFileOptions(c: Candidate, blocked: boolean): string[] {
 function describeIdeaFile(p: Pending, files: IdeaFiles, revised: Idea | undefined, index: number, total: number): string {
 	const c = p.candidate;
 	const marks = [...files.gone.map((path) => `[gone: ${path} is missing or no longer open]`), ...files.stale.map((path) => `[STALE: ${path} changed since the dream read it]`)];
-	const head = [`Review ${index} of ${total}: ${p.rel}`, `${c.action} ${c.file} ${marks.join(" ")}`.trim(), `Rationale: ${c.rationale}`, ...grounds(c), ""];
+	const head = [...reviewHead(p, index, total), `${c.action} ${c.file} ${marks.join(" ")}`.trim(), `Rationale: ${c.rationale}`, ...grounds(c), ""];
 	if (c.action === "idea-close") {
 		head.push(`Closes ${c.file} as ${c.close}, with the rationale as the reason:`);
 		if (files.current) head.push(ideaLines(files.current.file.idea));
@@ -276,13 +293,21 @@ type Applied = "done" | "elsewhere" | "kept" | "again";
 
 export interface ReviewContext {
 	ctx: ExtensionContext;
-	memoryRoot: string;
+	memories: Memories;
 	today: string;
 	/** This host; its outcome log records the review. */
 	host: string;
 }
 
 const OTHER_REASON = "other (type it)";
+/** For a private candidate whose lesson is general: write it into the shared memory instead. */
+const TO_SHARED = "Approve to shared";
+
+/** A general lesson or idea from private work usually belongs in the shared memory, a project note in the private one: that choice comes first. */
+function approveOptions(shareable: boolean, projectNote: boolean): string[] {
+	if (!shareable) return ["Approve"];
+	return projectNote ? ["Approve", TO_SHARED] : [TO_SHARED, "Approve"];
+}
 
 interface Edited {
 	text: string;
@@ -302,7 +327,12 @@ class Review {
 	}
 
 	private path(rel: string): string {
-		return join(this.r.memoryRoot, rel);
+		return memoryFile(this.r.memories, rel);
+	}
+
+	/** The memory a candidate's results and outcome events go to: the private one for a private candidate. */
+	private rootOf(p: Pending): string {
+		return isPrivatePath(p.rel) && this.r.memories.private ? this.r.memories.private : this.r.memories.shared;
 	}
 
 	/** Rereads the candidate right before acting, so a candidate another host already handled is not applied twice. */
@@ -336,7 +366,7 @@ class Review {
 
 	private async record(p: Pending, outcome: OutcomeResult, extra: { reason?: string; edits?: string[] } = {}): Promise<void> {
 		const c = p.candidate;
-		await appendOutcome(this.r.memoryRoot, this.r.host, {
+		await appendOutcome(this.rootOf(p), this.r.host, {
 			date: this.r.today,
 			source: "review",
 			outcome,
@@ -358,8 +388,42 @@ class Review {
 		return this.r.ctx.ui.confirm("Approve a stale candidate?", `${state.stale.join(", ")} changed since the dream read it. Approve anyway?`);
 	}
 
+	/** A private candidate that rewrites a shared note puts text learned at private work into the memory that syncs: ask first. */
+	private async confirmSharedChange(p: Pending): Promise<boolean> {
+		const c = p.candidate;
+		if (!isPrivatePath(p.rel) || c.action === "new" || c.action === "support") return true;
+		const shared = [c.target, ...(c.sources ?? []).map((s) => s.path)].filter((path): path is string => path !== undefined && !isPrivatePath(path));
+		if (shared.length === 0) return true;
+		return this.r.ctx.ui.confirm("Change a shared note?", `This candidate rests on private sessions, and approving it rewrites ${[...new Set(shared)].join(", ")} in the shared memory, which syncs. Approve anyway?`);
+	}
+
+	private async shareNew(p: Pending, note: Note, shown: Assessment): Promise<Outcome | "again"> {
+		const applied = await this.applyToShared(p, note, shown);
+		if (applied === "again") return "again";
+		if (applied !== "done") return applied === "elsewhere" ? "elsewhere" : "skipped";
+		await this.record(p, "approved", { reason: "approved to shared" });
+		return "approved";
+	}
+
+	/** Approve to shared: a private new note, written into the shared memory under the same path, never over an existing note. */
+	private async applyToShared(p: Pending, note: Note, shown: Assessment): Promise<Applied> {
+		if (!(await this.stillPending(p))) return "elsewhere";
+		if (!(await this.unchangedSince(shown))) return "again";
+		const target = inOwnMemory(p.candidate.target!);
+		try {
+			await mkdir(dirname(this.path(target)), { recursive: true });
+			await writeFile(this.path(target), serializeNote(note), { flag: "wx" });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+			return this.refuse(`${target} exists in the shared memory already`);
+		}
+		this.notify(`pi-dream: wrote ${target} in the shared memory; its evidence stays in the private one.`);
+		await this.removeCandidate(p);
+		return "done";
+	}
+
 	private get store(): IdeaStore {
-		return { memoryRoot: this.r.memoryRoot, host: this.r.host, today: this.r.today };
+		return { memories: this.r.memories, host: this.r.host, today: this.r.today };
 	}
 
 	/** The seen lines an approved idea starts with: its evidence's, or for a tidy one those of the ideas in its basis. */
@@ -378,7 +442,7 @@ class Review {
 		const c = p.candidate;
 		let revised = c.idea;
 		for (;;) {
-			const files = await assessIdeas(this.r.memoryRoot, c);
+			const files = await assessIdeas(this.r.memories, c);
 			const choice = await this.r.ctx.ui.select(describeIdeaFile(p, files, revised, index, total), ideaFileOptions(c, files.gone.length > 0));
 			if (choice === undefined) return "stop";
 			if (choice === "Skip") return this.skip(p);
@@ -436,13 +500,19 @@ class Review {
 		if (c.action === "idea-revise" || c.action === "idea-close") return this.oneIdeaFile(p, index, total);
 		if (c.idea) return this.oneIdea(p, c.idea, index, total);
 		for (;;) {
-			const state = await assess(this.r.memoryRoot, c);
+			const state = await assess(this.r.memories, c);
 			const result = resultNote(c, state.currents, this.r.today);
 			const blocked = state.gone.length > 0 || state.conflict;
-			const options = blocked ? ["Reject", "Edit as a new note", "Skip"] : ["Approve", "Edit", "Reject", "Skip"];
+			const shareable = isPrivatePath(p.rel) && c.action === "new";
+			const options = blocked ? ["Reject", "Edit as a new note", "Skip"] : [...approveOptions(shareable, c.note?.kind === "project"), "Edit", "Reject", "Skip"];
 			const choice = await this.r.ctx.ui.select(describe(p, index, total, state, result), options);
 			if (choice === undefined) return "stop";
 			if (choice === "Skip") return this.skip(p);
+			if (choice === TO_SHARED && result) {
+				const shared = await this.shareNew(p, result, state);
+				if (shared === "again") continue;
+				return shared;
+			}
 			if (choice === "Reject") {
 				const rejected = await this.reject(p);
 				if (rejected === "back") continue;
@@ -464,6 +534,7 @@ class Review {
 				edits = noteEdits(before, parsed.note);
 			}
 			if (!edited?.asNew && !(await this.confirmStale(state))) continue;
+			if (!edited?.asNew && !(await this.confirmSharedChange(p))) continue;
 			const applied = await this.apply(p, edited, state);
 			if (applied === "again") continue;
 			if (applied === "done") {
@@ -477,8 +548,10 @@ class Review {
 	/** An idea touches no note: approving files it in ideas/ for the user to act on with /dream-ideas. */
 	private async oneIdea(p: Pending, proposed: Idea, index: number, total: number): Promise<Outcome> {
 		let idea = proposed;
+		const isPrivate = isPrivatePath(p.rel);
 		for (;;) {
-			const choice = await this.r.ctx.ui.select(describeIdea(p, idea, index, total), ["Approve", "Edit", "Reject", "Skip"]);
+			const options = [...approveOptions(isPrivate, false), "Edit", "Reject", "Skip"];
+			const choice = await this.r.ctx.ui.select(describeIdea(p, idea, index, total), options);
 			if (choice === undefined) return "stop";
 			if (choice === "Skip") return this.skip(p);
 			if (choice === "Reject") {
@@ -498,10 +571,11 @@ class Review {
 			}
 			if (!(await this.stillPending(p))) return "elsewhere";
 			const file: IdeaFile = { status: "open", idea, seen: await this.ideaSeen(p.candidate), created: this.r.today, updated: this.r.today };
-			const name = await writeUnique(this.path("ideas"), slugOf(p.rel), serializeIdeaFile(file));
-			this.notify(`pi-dream: wrote ideas/${name}; act on it with /dream-ideas.`);
+			const folder = inMemory("ideas", isPrivate && choice !== TO_SHARED);
+			const name = await writeUnique(this.path(folder), slugOf(p.rel), serializeIdeaFile(file));
+			this.notify(`pi-dream: wrote ${folder}/${name}; act on it with /dream-ideas.`);
 			await this.removeCandidate(p);
-			await this.record(p, "approved", { edits: ideaEdits(proposed, idea) });
+			await this.record(p, "approved", { edits: ideaEdits(proposed, idea), ...(choice === TO_SHARED ? { reason: "approved to shared" } : {}) });
 			return "approved";
 		}
 	}
@@ -518,7 +592,7 @@ class Review {
 		if (!reason) return "back";
 		if (!(await this.stillPending(p))) return "elsewhere";
 		const text = serializeRejected(p.candidate, { from: p.host, rejected: this.r.today, reason });
-		await writeUnique(this.path("rejected"), `${this.r.today}-${slugOf(p.rel)}`, text);
+		await writeUnique(this.path(inMemory("rejected", isPrivatePath(p.rel))), `${this.r.today}-${slugOf(p.rel)}`, text);
 		await this.removeCandidate(p);
 		await this.record(p, "rejected", { reason });
 		return "rejected";
@@ -541,7 +615,7 @@ class Review {
 	/** Writes an edited note next to the target it could not apply to, under a free name. */
 	private async applyAsNew(p: Pending, edited: Edited): Promise<Applied> {
 		const slug = basename(p.candidate.target ?? slugOf(p.rel), ".md");
-		const target = notePath(edited.note, slug);
+		const target = notePathBeside(edited.note, p.candidate.target ?? inMemory(`notes/core/${slug}.md`, isPrivatePath(p.rel)));
 		if (!validNotePath(target)) return this.refuse(`${target} is not a note path under notes/`);
 		const name = await writeUnique(this.path(dirname(target)), slug, edited.text);
 		this.notify(`pi-dream: wrote ${dirname(target)}/${name}`);
@@ -567,11 +641,11 @@ class Review {
 	private async applyToTarget(p: Pending, edited: Edited | undefined): Promise<Applied> {
 		const c = p.candidate;
 		const target = c.target!;
-		const state = await assess(this.r.memoryRoot, c);
+		const state = await assess(this.r.memories, c);
 		const note = edited?.note ?? resultNote(c, state.currents, this.r.today);
 		if (!note) return this.refuse(`${target} is not a valid note`);
 		const text = edited?.text ?? serializeNote(note);
-		const destination = notePath(note, basename(target, ".md"));
+		const destination = notePathBeside(note, target);
 		if (destination !== target) {
 			if (c.action !== "revise") return this.refuse(`the note's kind does not match ${target}`);
 			return this.move(target, destination, text, state);
@@ -599,7 +673,7 @@ class Review {
 }
 
 export async function runReview(r: ReviewContext): Promise<void> {
-	const { pending, warnings } = await listPending(r.memoryRoot);
+	const { pending, warnings } = await listPending(r.memories);
 	if (warnings.length > 0) r.ctx.ui.notify(["pi-dream:", ...warnings].join("\n"), "warning");
 	if (pending.length === 0) {
 		r.ctx.ui.notify("pi-dream: no candidates to review.");

@@ -10,8 +10,10 @@ import {
 	expandHome,
 	isModelRef,
 	isPackageSource,
+	loadConfig,
 	NUMERIC_DEFAULTS,
 	type NumericKey,
+	privateMemoryProblem,
 	readConfigFile,
 	resolveDirs,
 	shortHost,
@@ -19,6 +21,7 @@ import {
 } from "./config.ts";
 import type { ModelChoice } from "./completions.ts";
 import { writeAtomic } from "./files.ts";
+import { runMove } from "./migrate.ts";
 import { searchableSelect } from "./pick.ts";
 import { UNAVAILABLE_HINT } from "./worker-models.ts";
 
@@ -36,6 +39,7 @@ interface Field {
 const RESET = "Reset to default";
 const SET = "Set a value…";
 const SAVE = "Save";
+const MOVE_PRIVATE = "Move private content to the private memory…";
 const CANCEL = "Cancel";
 const BACK = "Back";
 
@@ -48,6 +52,9 @@ function fields(hostname: string | undefined): Field[] {
 		{ key: "workerExtensions", kind: "extensions", fallback: "none" },
 		{ key: "skipSessionNamePrefixes", kind: "list", fallback: DEFAULT_SKIP_PREFIXES.map((p) => JSON.stringify(p)).join(", ") },
 		{ key: "sessionsDir", kind: "text", fallback: "pi's sessions folder" },
+		{ key: "privatePaths", kind: "list", fallback: "none; every session is shared" },
+		{ key: "publicPaths", kind: "list", fallback: "none" },
+		{ key: "privateMemory", kind: "text", fallback: "<dream dir>/private-memory" },
 		{ key: "builder", kind: "section", fallback: "defaults" },
 	];
 }
@@ -233,6 +240,19 @@ function compact(draft: Record<string, unknown>): Record<string, unknown> {
 	return out;
 }
 
+/** The move sorts files by the private paths in effect, so changed ones must be saved first. */
+async function moveFromMenu(ctx: ExtensionContext, environment: Environment, draft: Record<string, unknown>, saved: Record<string, unknown>): Promise<void> {
+	const unsaved = (key: string) => JSON.stringify(draft[key] ?? []) !== JSON.stringify(saved[key] ?? []);
+	if (unsaved("privatePaths") || unsaved("publicPaths")) {
+		ctx.ui.notify("pi-dream: save the changed privatePaths and publicPaths first, then move.", "warning");
+		return;
+	}
+	const config = loadConfig(environment).config;
+	const problem = config.privatePaths.length > 0 ? privateMemoryProblem(config) : undefined;
+	if (problem) ctx.ui.notify(`pi-dream: ${problem}`, "error");
+	else await runMove(ctx, config);
+}
+
 /** `/dream config`: one menu of every setting, saved to settings.json only on Save. */
 export interface SettingsSources {
 	models: readonly ModelChoice[];
@@ -289,7 +309,8 @@ async function runBuilderMenu(ctx: ExtensionContext, draft: Record<string, unkno
 export async function runSettings(ctx: ExtensionContext, environment: Environment, sources: SettingsSources): Promise<void> {
 	const dirs = resolveDirs(environment);
 	const warnings: string[] = [];
-	const draft: Record<string, unknown> = { ...readConfigFile(dirs.settingsFile, warnings) };
+	const saved = readConfigFile(dirs.settingsFile, warnings);
+	const draft: Record<string, unknown> = { ...saved };
 	if (warnings.length > 0) ctx.ui.notify(["pi-dream:", ...warnings].join("\n"), "warning");
 	const all = fields(environment.hostname);
 	const title = [
@@ -299,11 +320,15 @@ export async function runSettings(ctx: ExtensionContext, environment: Environmen
 		`Settings file: ${dirs.settingsFile}`,
 	].join("\n");
 	for (;;) {
-		const options = [...all.map((f) => line(f, draft)), SAVE, CANCEL];
+		const options = [...all.map((f) => line(f, draft)), MOVE_PRIVATE, SAVE, CANCEL];
 		const choice = await searchableSelect(ctx, title, options);
 		if (choice === undefined || choice === CANCEL) {
 			ctx.ui.notify("pi-dream: settings not changed.");
 			return;
+		}
+		if (choice === MOVE_PRIVATE) {
+			await moveFromMenu(ctx, environment, draft, saved);
+			continue;
 		}
 		if (choice === SAVE) {
 			if (draft.model !== undefined && !isModelRef(draft.model)) {

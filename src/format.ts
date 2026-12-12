@@ -267,27 +267,53 @@ export function validProjectKey(key: string): boolean {
 	return !key.includes("\\") && key.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
-/** Note paths are relative to the memory root and must stay inside `notes/`. */
+/** A memory path under this prefix lives in the private memory, which never syncs; any other in the shared one. */
+export const PRIVATE_PREFIX = "private/";
+
+export function isPrivatePath(path: string): boolean {
+	return path.startsWith(PRIVATE_PREFIX);
+}
+
+/** The path inside its own memory, without the private prefix. */
+export function inOwnMemory(path: string): string {
+	return isPrivatePath(path) ? path.slice(PRIVATE_PREFIX.length) : path;
+}
+
+/** The same path in the private memory, or in the shared one. */
+export function inMemory(path: string, isPrivate: boolean): string {
+	const own = inOwnMemory(path);
+	return isPrivate ? PRIVATE_PREFIX + own : own;
+}
+
+/** Note paths are relative to their memory, optionally under `private/`, and must stay inside `notes/`. */
 export function validNotePath(path: string): boolean {
-	return /^notes\/[^\0]+\.md$/.test(path) && !path.split("/").some((part) => part === ".." || part === "." || part === "");
+	const own = inOwnMemory(path);
+	return /^notes\/[^\0]+\.md$/.test(own) && !own.split("/").some((part) => part === ".." || part === "." || part === "");
 }
 
 export function validIdeaPath(path: string): boolean {
-	return /^ideas\/[^/\0]+\.md$/.test(path);
+	return /^ideas\/[^/\0]+\.md$/.test(inOwnMemory(path));
 }
 
 /** A note, idea or rejected proposal a tidy candidate may rest on. */
 export function validBasisPath(path: string): boolean {
-	return validNotePath(path) || validIdeaPath(path) || /^rejected\/[^/\0]+\.md$/.test(path);
+	return validNotePath(path) || validIdeaPath(path) || /^rejected\/[^/\0]+\.md$/.test(inOwnMemory(path));
 }
 
+/** Where a note of this kind goes in the shared memory. */
 export function notePath(note: Pick<Note, "kind">, slug: string): string {
 	return `notes/${note.kind}/${slug}.md`;
 }
 
+/** Where a note of this kind goes next to `target`: the same slug, in the same memory. */
+export function notePathBeside(note: Pick<Note, "kind">, target: string): string {
+	const slug = inOwnMemory(target).split("/").at(-1)!.replace(/\.md$/, "");
+	return inMemory(notePath(note, slug), isPrivatePath(target));
+}
+
 /** The kind a note path implies; the inverse of notePath. */
 export function pathKind(path: string): NoteKind {
-	const folder = path.split("/")[1];
+	const folder = inOwnMemory(path).split("/")[1];
 	return folder === "project" || folder === "situational" ? folder : "core";
 }
 

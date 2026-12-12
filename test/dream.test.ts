@@ -732,3 +732,35 @@ test("/dream tidy with nothing to tidy says so and starts no worker", async () =
 	assert.deepEqual(t.session.dialogs, []);
 	assert.deepEqual(t.runDirs(), []);
 });
+
+test("a dream over a private session marks its transcript and files its candidate in the private memory", async () => {
+	const t = setup({ plan: { files: { "lesson.md": newCandidate() } }, config: { privatePaths: ["~"] } });
+	const privateRoot = join(t.agentDir, "dreams", "private-memory");
+	t.note("notes/core/shared.md", "---\nkind: core\nstatus: active\n---\nShared.\n");
+	mkdirSync(join(privateRoot, "notes", "project"), { recursive: true });
+	writeFileSync(join(privateRoot, "notes", "project", "work.md"), "---\nkind: project\nproject: github.com/o/r\nwhen: at work\nstatus: active\n---\nWork.\n");
+	await t.start();
+	await t.run();
+	assert.deepEqual(t.candidates(), [], "nothing from a private session reaches the shared memory");
+	assert.deepEqual(readdirSync(join(privateRoot, "candidates", "mc-fel")), ["2026-12-02-lesson.md"]);
+	const filed = parseCandidate(readFileSync(join(privateRoot, "candidates", "mc-fel", "2026-12-02-lesson.md"), "utf8"));
+	assert.ok(filed.ok && filed.candidate.target === "private/notes/core/lesson.md", JSON.stringify(filed));
+	assert.match(t.messages(), /filed 1 candidate in candidates\/mc-fel\/, 1 of them in the private memory, which never syncs; review with \/dream-review\./);
+	const [runDir] = t.runDirs();
+	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { prompt: string; runDir: string[] };
+	assert.ok(invocation.runDir.includes("private"), invocation.runDir.join(", "));
+	assert.match(invocation.prompt, /- private\/: the user's private memory, which never leaves this host/);
+	assert.match(invocation.prompt, /, private\)/, "the transcript list marks the private session");
+	assert.ok(!existsSync(join(runDir!, "private")), "the private copy is scrubbed with the rest");
+});
+
+test("without private paths a dream files as before and names no private memory", async () => {
+	const t = setup({ plan: { files: { "lesson.md": newCandidate() } } });
+	await t.start();
+	await t.run();
+	assert.deepEqual(t.candidates(), ["2026-12-02-lesson.md"]);
+	const [runDir] = t.runDirs();
+	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { prompt: string; runDir: string[] };
+	assert.ok(!invocation.runDir.includes("private"));
+	assert.doesNotMatch(invocation.prompt, /private\//);
+});

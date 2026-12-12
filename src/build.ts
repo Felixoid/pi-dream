@@ -12,6 +12,7 @@ import { localDate } from "./dream.ts";
 import { prepareCheckout, useCheckout, type Worktree } from "./checkout.ts";
 import type { BuildCheck, IdeaBuild } from "./format.ts";
 import { type IdeaEntry, markBuildFailed, markBuilt, markRevised } from "./ideas.ts";
+import { memoriesOf } from "./memory.ts";
 import { git } from "./project.ts";
 import { builderPrompt, builderRetryTask, builderReviseTask, builderTask, type InlinedFile } from "./prompt.ts";
 import { ideaTitle } from "./review.ts";
@@ -392,7 +393,7 @@ function runWithControl(control: Session["control"], done: Promise<BuildResult>)
 export function startBuild(request: BuildRequest): BuildRun {
 	const { config, entry } = request;
 	const today = localDate(request.now);
-	const store = { memoryRoot: config.memoryRoot, host: config.host, today };
+	const store = { memories: memoriesOf(config), host: config.host, today };
 	const control: Session["control"] = { cancelled: false };
 
 	const done = (async (): Promise<BuildResult> => {
@@ -468,7 +469,7 @@ async function loadSession(request: ReviseRequest, build: IdeaBuild, control: Se
 export function reviseBuild(request: ReviseRequest): BuildRun {
 	const { config, entry } = request;
 	const today = localDate(request.now);
-	const store = { memoryRoot: config.memoryRoot, host: config.host, today };
+	const store = { memories: memoriesOf(config), host: config.host, today };
 	const control: Session["control"] = { cancelled: false };
 	const done = (async (): Promise<BuildResult> => {
 		const build = entry.file.build;

@@ -134,6 +134,30 @@ they rest on, which filing checks against the run's copy of the memory.
 Review shows the basis instead of transcript evidence, a diff of a revised idea and the ideas it
 absorbs. A tidy takes the dream lock, so it never runs together with a dream.
 
+## Private memory
+
+The shared memory usually syncs. Lessons from private work should not: set `privatePaths` to the
+folders where that work happens, and `publicPaths` to public checkouts inside them. A session is
+private when its start folder (`cwd`) is inside a private path, unless a more specific public path
+holds it. Its lessons go to the private memory, `privateMemory` or `PI_DREAM_PRIVATE_MEMORY`
+(default `<dream dir>/private-memory`), which pi-dream refuses to place inside the shared one.
+It cannot tell whether some other folder syncs, so keep it on local disk.
+
+- Filing: a candidate citing a private session, or naming a private file, is filed in the private
+  memory with its evidence. Every path into it starts with `private/`, as in
+  `private/notes/project/ci.md`.
+- Review marks a private candidate. For a general note or idea, Approve to shared comes first: the
+  lesson syncs, its evidence stays private. For a project note, Approve, which keeps it private,
+  comes first. Before a private candidate rewrites a shared note, review asks.
+- Sessions, dreams, tidy, `/dream-ideas`, `/dream-build` and `dream_idea_done` read both memories.
+- `/dream config` has a one-time move for content already in the shared memory: candidates and
+  rejected files citing private sessions and project notes from private sessions only move after
+  one confirm; other files citing private sessions are chosen in one editable list, kept shared by
+  default. Outcome events about moved files move with them. Old copies stay in a sync service's
+  versions and trash; purge them there.
+- What a path cannot see: a session started in `~` that dealt with private work, or a session in a
+  public checkout that touched internal systems.
+
 ## Outcomes
 
 Review, filing and `/dream-ideas` append one line per decision to `outcomes/<host>.jsonl`: approved
@@ -219,6 +243,9 @@ an old one at session start and says so, and ignores it when `settings.json` exi
 | `workerTimeoutMinutes` | 30 | a worker (each digest or the synthesis) running longer is stopped |
 | `keepRuns` | 10 | run folders kept; older ones are deleted when a dream starts |
 | `skipSessionNamePrefixes` | `["agent_team "]` | sessions named like this (subagents) are not dreamed |
+| `privatePaths` | none | folders whose sessions are private (see Private memory) |
+| `publicPaths` | none | public checkouts inside private paths |
+| `privateMemory` | `<dream dir>/private-memory` | the private memory; `PI_DREAM_PRIVATE_MEMORY` overrides it |
 | `builder` | defaults below | how `/dream-build` runs; its own submenu in `/dream config` |
 
 The `builder` section:

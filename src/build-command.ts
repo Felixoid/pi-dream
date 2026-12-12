@@ -12,6 +12,7 @@ import { type DreamConfig, isPackageSource, isThinkingLevel } from "./config.ts"
 import { type IdeaEntry, type IdeaStore, listIdeas, openIdea, relatedIdeas } from "./ideas.ts";
 import { localDate } from "./dream.ts";
 import { acquireBuildLock } from "./lock.ts";
+import { type Memories, memoriesOf } from "./memory.ts";
 import { git } from "./project.ts";
 import { searchableSelect } from "./pick.ts";
 import { ideaTitle } from "./review.ts";
@@ -65,8 +66,8 @@ export function ideaSlug(entry: IdeaEntry): string {
 }
 
 /** The cheap filter completions use: open ideas for the user's own tooling that change a file. */
-export async function buildSlugs(memoryRoot: string): Promise<string[]> {
-	const { ideas } = await listIdeas(memoryRoot);
+export async function buildSlugs(memories: Memories): Promise<string[]> {
+	const { ideas } = await listIdeas(memories);
 	return ideas.filter((i) => i.file.status === "open" && !i.file.idea.upstream && i.file.idea.change !== "new").map(ideaSlug);
 }
 
@@ -226,7 +227,7 @@ export interface RunningBuild {
 }
 
 function storeOf(deps: BuildCommandDeps): IdeaStore {
-	return { memoryRoot: deps.config.memoryRoot, host: deps.config.host, today: localDate(deps.now) };
+	return { memories: memoriesOf(deps.config), host: deps.config.host, today: localDate(deps.now) };
 }
 
 function reviewOptions(ctx: ExtensionContext, deps: BuildCommandDeps): ReviewOptions {
@@ -250,7 +251,7 @@ function watchUpdates(dreamDir: string): () => string[] | undefined {
 /** `/dream-build [<slug>]`: a slug opens that idea's build, or starts one for an open idea; without one, the list of builds. */
 export async function runBuildCommand(ctx: ExtensionContext, args: BuildArgs, deps: BuildCommandDeps): Promise<void> {
 	const updates = watchUpdates(deps.config.dreamDir);
-	const { ideas, warnings } = await listIdeas(deps.config.memoryRoot);
+	const { ideas, warnings } = await listIdeas(memoriesOf(deps.config));
 	if (warnings.length > 0) deps.tell(["pi-dream:", ...warnings].join("\n"), "warning");
 	if (!args.slug) return showBuilds(ctx, args, deps, ideas, updates);
 	const entry = ideas.find((i) => ideaSlug(i) === args.slug);
@@ -297,7 +298,7 @@ async function showBuilds(ctx: ExtensionContext, args: BuildArgs, deps: BuildCom
 	const open = ideas.filter((i) => i.file.status === "open");
 	const { buildable, refused } = await sortIdeas(open, await deps.sources());
 	for (;;) {
-		const { ideas: current } = await listIdeas(deps.config.memoryRoot);
+		const { ideas: current } = await listIdeas(memoriesOf(deps.config));
 		const built = current.filter((i) => i.file.status === "built" && i.file.build);
 		const done = current.filter((i) => i.file.status === "done" && i.file.build && existsSync(i.file.build.folder));
 		const currentOpen = new Map(current.filter((i) => i.file.status === "open").map((i) => [i.rel, i]));
@@ -417,7 +418,7 @@ async function confirmAndStart(
 		return false;
 	}
 
-	await pruneBuilds(config.dreamDir, config.builder.keepBuilds - 1, await builtFolders(config.memoryRoot));
+	await pruneBuilds(config.dreamDir, config.builder.keepBuilds - 1, await builtFolders(memoriesOf(config)));
 	const slug = ideaSlug(picked.entry);
 	const progress = showProgress(ctx, slug);
 	const run = startBuild({
@@ -490,7 +491,7 @@ function launch(ctx: ExtensionContext, deps: BuildCommandDeps, l: Launch): void 
 async function reviewWhenIdle(ctx: ExtensionContext, rel: string, deps: BuildCommandDeps): Promise<void> {
 	try {
 		if (!ctx.hasUI || ctx.isIdle?.() !== true) return;
-		const entry = (await listIdeas(deps.config.memoryRoot)).ideas.find((i) => i.rel === rel);
+		const entry = (await listIdeas(memoriesOf(deps.config))).ideas.find((i) => i.rel === rel);
 		if (entry) await openReview(ctx, entry, deps);
 	} catch {
 		// The session is gone; /dream-build opens the review later.

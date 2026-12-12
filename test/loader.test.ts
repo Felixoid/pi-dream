@@ -9,18 +9,19 @@ function setup(config?: Record<string, unknown>) {
 	const root = tempRoot();
 	const agentDir = join(root, "agent");
 	const memoryRoot = join(root, "memory");
+	const privateRoot = join(root, "private-memory");
 	if (config) {
 		mkdirSync(join(agentDir, "dreams"), { recursive: true });
 		writeFileSync(join(agentDir, "dreams", "settings.json"), JSON.stringify(config));
 	}
-	const note = (path: string, frontmatter: string, body: string) => {
-		const file = join(memoryRoot, path);
+	const note = (path: string, frontmatter: string, body: string, rootDir = memoryRoot) => {
+		const file = join(rootDir, path);
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, `---\n${frontmatter}\n---\n${body}\n`);
 	};
 	const start = async (cwd: string) => {
 		const pi = fakePi();
-		createDreamExtension({ agentDir, home: root, hostname: "h", env: { PI_DREAM_MEMORY: memoryRoot } }).extension(pi.api);
+		createDreamExtension({ agentDir, home: root, hostname: "h", env: { PI_DREAM_MEMORY: memoryRoot, PI_DREAM_PRIVATE_MEMORY: privateRoot } }).extension(pi.api);
 		const session = fakeCtx({ cwd });
 		await pi.emit("session_start", { reason: "startup" }, session.ctx);
 		const prompt = async () => {
@@ -30,7 +31,7 @@ function setup(config?: Record<string, unknown>) {
 		};
 		return { session, prompt };
 	};
-	return { root, memoryRoot, note, start };
+	return { root, memoryRoot, privateRoot, note, start };
 }
 
 test("active core notes load in full and retired ones do not", async () => {
@@ -130,4 +131,21 @@ test("an invalid note is named in the startup warning and the others still load"
 test("with no notes at all, no prompt section is added", async () => {
 	const t = setup();
 	assert.equal(await (await t.start(t.root)).prompt(), "");
+});
+
+test("with private paths set, notes from the private memory load too, indexed by their real file", async () => {
+	const t = setup({ privatePaths: ["~/work"] });
+	t.note("notes/core/shared.md", "kind: core\nstatus: active", "Shared lesson.");
+	t.note("notes/core/work.md", "kind: core\nstatus: active", "Private lesson.", t.privateRoot);
+	t.note("notes/situational/work-ci.md", "kind: situational\nwhen: triaging CI at work\nstatus: active", "Body.", t.privateRoot);
+	const prompt = await (await t.start(t.root)).prompt();
+	assert.match(prompt, /### notes\/core\/shared\.md\nShared lesson\./);
+	assert.match(prompt, /### private\/notes\/core\/work\.md\nPrivate lesson\./);
+	assert.ok(prompt.includes(`- ${join(t.privateRoot, "notes", "situational", "work-ci.md")}: triaging CI at work`), prompt);
+});
+
+test("without private paths the private memory is not read", async () => {
+	const t = setup();
+	t.note("notes/core/work.md", "kind: core\nstatus: active", "Private lesson.", t.privateRoot);
+	assert.doesNotMatch(await (await t.start(t.root)).prompt(), /Private lesson/);
 });

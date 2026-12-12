@@ -4,6 +4,7 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { DreamConfig } from "./config.ts";
 import { isInside, realPath } from "./paths.ts";
+import { sessionPrivacy } from "./privacy.ts";
 import { projectKey } from "./project.ts";
 
 const REDACTIONS: Array<[RegExp, string]> = [
@@ -95,11 +96,13 @@ export interface Transcript {
 	date: string;
 	cwd?: string;
 	project?: string;
+	/** Started inside a private path: what it teaches stays in the private memory. */
+	private: boolean;
 	entryIds: Set<string>;
 	text: string;
 }
 
-export async function prepareTranscript(file: string, options: { cap: number; home: string }): Promise<Transcript> {
+export async function prepareTranscript(file: string, options: { cap: number; home: string; paths?: Pick<DreamConfig, "privatePaths" | "publicPaths"> }): Promise<Transcript> {
 	const lines = (await readFile(file, "utf8")).split("\n").filter((l) => l.trim());
 	const entries: Record<string, unknown>[] = [];
 	for (const line of lines) {
@@ -115,9 +118,11 @@ export async function prepareTranscript(file: string, options: { cap: number; ho
 	const date = (stamp ?? (await stat(file)).mtime.toISOString()).slice(0, 10);
 	const cwd = typeof header.cwd === "string" ? header.cwd : undefined;
 	const project = cwd && existsSync(cwd) ? await projectKey(cwd, options.home) : undefined;
+	const isPrivate = options.paths ? sessionPrivacy(cwd, options.paths) === "private" : false;
 	const head = [`# Session ${sessionId}`, `date: ${date}`];
 	if (cwd) head.push(`cwd: ${cwd}`);
 	if (project) head.push(`project: ${project}`);
+	if (isPrivate) head.push("private: true");
 	const parts = [head.join("\n")];
 	const entryIds = new Set<string>();
 	for (const entry of entries) {
@@ -127,7 +132,7 @@ export async function prepareTranscript(file: string, options: { cap: number; ho
 		entryIds.add(entry.id);
 		parts.push(`### ${sessionId} ${entry.id} ${rendered[0]}\n${rendered[1]}`);
 	}
-	const transcript: Transcript = { file, sessionId, date, entryIds, text: redact(`${parts.join("\n\n")}\n`) };
+	const transcript: Transcript = { file, sessionId, date, private: isPrivate, entryIds, text: redact(`${parts.join("\n\n")}\n`) };
 	if (cwd) transcript.cwd = cwd;
 	if (project) transcript.project = project;
 	return transcript;

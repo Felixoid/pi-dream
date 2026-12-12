@@ -3,29 +3,34 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { writeAtomic } from "./files.ts";
-import { type IdeaBuild, type IdeaFile, ideaTitle, parseIdeaFile, serializeIdeaFile } from "./format.ts";
+import { type IdeaBuild, type IdeaFile, ideaTitle, inMemory, isPrivatePath, parseIdeaFile, serializeIdeaFile } from "./format.ts";
+import { type Memories, memoryFile } from "./memory.ts";
 import { applyCopy, restoreCopy } from "./copy.ts";
 import { appendOutcome } from "./outcomes.ts";
 import { searchableSelect } from "./pick.ts";
 
 export interface IdeaEntry {
-	/** Relative to the memory root. */
+	/** A memory path: `ideas/<name>.md`, or `private/ideas/<name>.md` in the private memory. */
 	rel: string;
 	text: string;
 	file: IdeaFile;
 }
 
-export async function listIdeas(memoryRoot: string): Promise<{ ideas: IdeaEntry[]; warnings: string[] }> {
+/** The ideas of both memories, shared ones first; a private idea's path says `private/`. */
+export async function listIdeas(memories: Memories): Promise<{ ideas: IdeaEntry[]; warnings: string[] }> {
 	const ideas: IdeaEntry[] = [];
 	const warnings: string[] = [];
-	const names = (await readdir(join(memoryRoot, "ideas")).catch(() => [] as string[])).filter((n) => n.endsWith(".md")).sort();
-	for (const name of names) {
-		const rel = `ideas/${name}`;
-		const text = await readFile(join(memoryRoot, rel), "utf8").catch(() => undefined);
-		if (text === undefined) continue;
-		const parsed = parseIdeaFile(text);
-		if (parsed.ok) ideas.push({ rel, text, file: parsed.file });
-		else warnings.push(`${rel}: skipped, ${parsed.error}`);
+	for (const isPrivate of memories.private ? [false, true] : [false]) {
+		const folder = inMemory("ideas", isPrivate);
+		const names = (await readdir(memoryFile(memories, folder)).catch(() => [] as string[])).filter((n) => n.endsWith(".md")).sort();
+		for (const name of names) {
+			const rel = `${folder}/${name}`;
+			const text = await readFile(memoryFile(memories, rel), "utf8").catch(() => undefined);
+			if (text === undefined) continue;
+			const parsed = parseIdeaFile(text);
+			if (parsed.ok) ideas.push({ rel, text, file: parsed.file });
+			else warnings.push(`${rel}: skipped, ${parsed.error}`);
+		}
 	}
 	return { ideas, warnings };
 }
@@ -37,24 +42,25 @@ export function relatedIdeas(entry: IdeaEntry, open: readonly IdeaEntry[]): Idea
 }
 
 /** The prompt `/dream-ideas` puts in the editor; the session then plans the change under the user's usual rules. */
-export function workPrompt(entry: IdeaEntry, memoryRoot: string, related: readonly IdeaEntry[] = []): string {
+export function workPrompt(entry: IdeaEntry, memories: Memories, related: readonly IdeaEntry[] = []): string {
 	const { idea } = entry.file;
+	const fileOf = (e: IdeaEntry) => memoryFile(memories, e.rel);
 	const how = idea.upstream
 		? "It targets a package I do not maintain here: do not edit the installed files. Draft an issue or a PR description for its maintainers and show it to me; post nothing."
 		: "Plan the change first and wait for my approval before editing files.";
 	const others = related.length
-		? [`Other open ideas for the same ${idea.target}, to read before planning and close too if this change settles them: ${related.map((r) => join(memoryRoot, r.rel)).join(", ")}.`]
+		? [`Other open ideas for the same ${idea.target}, to read before planning and close too if this change settles them: ${related.map(fileOf).join(", ")}.`]
 		: [];
 	return [
-		`Work on this pi-dream tooling idea from ${join(memoryRoot, entry.rel)}: ${ideaTitle(idea)}.`,
+		`Work on this pi-dream tooling idea from ${fileOf(entry)}: ${ideaTitle(idea)}.`,
 		"",
 		idea.body.trimEnd(),
 		"",
 		...others,
 		how,
 		idea.upstream
-			? `Once I have posted it, call dream_idea_done with ${join(memoryRoot, entry.rel)} and one line on where it went.`
-			: `When the change is made, call dream_idea_done with ${join(memoryRoot, entry.rel)} and one line on what changed and where.`,
+			? `Once I have posted it, call dream_idea_done with ${fileOf(entry)} and one line on where it went.`
+			: `When the change is made, call dream_idea_done with ${fileOf(entry)} and one line on what changed and where.`,
 	].join("\n");
 }
 
@@ -115,9 +121,9 @@ export function isInsideFolder(folder: string, path: string): boolean {
 export type ReviewBuilt = (ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry) => Promise<void>;
 
 /** Lists the open and built ideas. An open one can be worked on, marked done or dropped; a built one opens its build's review. */
-export async function runIdeas(ctx: ExtensionContext, memoryRoot: string, today: string, host: string, reviewBuilt: ReviewBuilt): Promise<void> {
+export async function runIdeas(ctx: ExtensionContext, memories: Memories, today: string, host: string, reviewBuilt: ReviewBuilt): Promise<void> {
 	for (;;) {
-		const { ideas, warnings } = await listIdeas(memoryRoot);
+		const { ideas, warnings } = await listIdeas(memories);
 		if (warnings.length > 0) ctx.ui.notify(["pi-dream:", ...warnings].join("\n"), "warning");
 		const open = ideas.filter((i) => i.file.status === "open");
 		const shown = ideas.filter((i) => i.file.status === "open" || i.file.status === "built");
@@ -130,7 +136,7 @@ export async function runIdeas(ctx: ExtensionContext, memoryRoot: string, today:
 		if (picked === undefined) return;
 		const entry = shown[labels.indexOf(picked)];
 		if (!entry) continue;
-		const store = { memoryRoot, host, today };
+		const store = { memories, host, today };
 		if (entry.file.build && entry.file.status === "built") await reviewBuilt(ctx, store, entry);
 		else if ((await openIdea(ctx, store, entry, relatedIdeas(entry, open))) === "in editor") return;
 	}
@@ -143,7 +149,7 @@ export async function openIdea(ctx: ExtensionContext, store: IdeaStore, entry: I
 	const action = await ctx.ui.select(`${ideaTitle(entry.file.idea)}\n\n${entry.file.idea.body.trimEnd()}`, [WORK, DONE, DROP, BACK]);
 	if (action === undefined || action === BACK) return undefined;
 	if (action === WORK) {
-		ctx.ui.setEditorText(workPrompt(entry, store.memoryRoot, related));
+		ctx.ui.setEditorText(workPrompt(entry, store.memories, related));
 		ctx.ui.notify("pi-dream: the idea is in the editor; send it to start.");
 		return "in editor";
 	}
@@ -159,20 +165,25 @@ export async function openIdea(ctx: ExtensionContext, store: IdeaStore, entry: I
 }
 
 export interface IdeaStore {
-	memoryRoot: string;
+	memories: Memories;
 	host: string;
 	today: string;
 }
 
+/** Where an idea's outcome events go: the private memory's log for a private idea. */
+export function outcomeRoot(store: IdeaStore, rel: string): string {
+	return isPrivatePath(rel) && store.memories.private ? store.memories.private : store.memories.shared;
+}
+
 export async function unchanged(store: IdeaStore, entry: IdeaEntry): Promise<boolean> {
-	return (await readFile(join(store.memoryRoot, entry.rel), "utf8").catch(() => undefined)) === entry.text;
+	return (await readFile(memoryFile(store.memories, entry.rel), "utf8").catch(() => undefined)) === entry.text;
 }
 
 /** Writes the idea unless its file changed since it was read; the rewritten entry, or undefined with nothing written. */
 export async function rewriteIdea(store: IdeaStore, entry: IdeaEntry, file: IdeaFile): Promise<IdeaEntry | undefined> {
 	if (!(await unchanged(store, entry))) return undefined;
 	const text = serializeIdeaFile(file);
-	await writeAtomic(join(store.memoryRoot, entry.rel), text);
+	await writeAtomic(memoryFile(store.memories, entry.rel), text);
 	return { rel: entry.rel, text, file };
 }
 
@@ -199,7 +210,7 @@ export async function landCopy(ctx: ExtensionContext, store: IdeaStore, entry: I
 		ctx.ui.notify(`pi-dream: the live files were ${outcome}, but ${entry.rel} changed meanwhile and does not record it.`, "warning");
 		return undefined;
 	}
-	await appendOutcome(store.memoryRoot, store.host, { date: store.today, source: "build", outcome, kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
+	await appendOutcome(outcomeRoot(store, entry.rel), store.host, { date: store.today, source: "build", outcome, kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
 	const files = paths.length === 1 ? "1 file" : `${paths.length} files`;
 	ctx.ui.notify(`pi-dream: ${outcome} ${files} in ${build.target}${paths.length > 0 ? `: ${paths.join(", ")}` : ""}.`);
 	return rewritten;
@@ -215,7 +226,7 @@ interface IdeaClose {
 export async function closeIdea(store: IdeaStore, entry: IdeaEntry, { status, by, reason }: IdeaClose): Promise<boolean> {
 	const file: IdeaFile = { ...entry.file, status, updated: store.today, ...(reason ? { reason } : {}) };
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(store.memoryRoot, store.host, {
+	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
 		date: store.today,
 		source: "ideas",
 		outcome: status,
@@ -233,7 +244,7 @@ export async function discardBuild(store: IdeaStore, entry: IdeaEntry, reason: s
 	const file: IdeaFile = { ...entry.file, status: "open", updated: store.today, reason };
 	delete file.build;
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(store.memoryRoot, store.host, {
+	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "discarded",
@@ -251,7 +262,7 @@ export async function markBuilt(store: IdeaStore, entry: IdeaEntry, build: IdeaB
 	// A reason left by an earlier discard or failure is about that build, not this one.
 	delete file.reason;
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(store.memoryRoot, store.host, {
+	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "built",
@@ -267,7 +278,7 @@ export async function markBuilt(store: IdeaStore, entry: IdeaEntry, build: IdeaB
 export async function markRevised(store: IdeaStore, entry: IdeaEntry, build: IdeaBuild, note: string): Promise<boolean> {
 	const file: IdeaFile = { ...entry.file, status: "built", updated: store.today, build };
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(store.memoryRoot, store.host, {
+	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "revised",
@@ -283,7 +294,7 @@ export async function markRevised(store: IdeaStore, entry: IdeaEntry, build: Ide
 export async function markBuildFailed(store: IdeaStore, entry: IdeaEntry, reason: string): Promise<boolean> {
 	const file: IdeaFile = { ...entry.file, status: "open", updated: store.today, reason };
 	if (!(await rewriteIdea(store, entry, file))) return false;
-	await appendOutcome(store.memoryRoot, store.host, {
+	await appendOutcome(outcomeRoot(store, entry.rel), store.host, {
 		date: store.today,
 		source: "build",
 		outcome: "failed",
@@ -295,21 +306,30 @@ export async function markBuildFailed(store: IdeaStore, entry: IdeaEntry, reason
 	return true;
 }
 
-/** The `ideas/<name>.md` an agent names, as a path relative to the memory root; undefined outside ideas/. */
-export function ideaRel(memoryRoot: string, ref: string): string | undefined {
-	const ideas = join(memoryRoot, "ideas");
+/**
+ * The idea an agent names, as a memory path: a full path into either memory's ideas/, a memory path
+ * (`ideas/x.md`, `private/ideas/x.md`) or a slug, found in the shared memory first. Undefined outside both.
+ */
+export function ideaRel(memories: Memories, ref: string): string | undefined {
 	const trimmed = ref.trim();
-	const full = isAbsolute(trimmed) ? trimmed : join(memoryRoot, trimmed.startsWith("ideas/") ? trimmed : join("ideas", trimmed));
-	const file = full.endsWith(".md") ? full : `${full}.md`;
+	const withMd = trimmed.endsWith(".md") ? trimmed : `${trimmed}.md`;
 	const real = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
-	return real(dirname(file)) === real(ideas) ? `ideas/${basename(file)}` : undefined;
+	const folders = memories.private ? [false, true] : [false];
+	if (isAbsolute(withMd)) {
+		const owner = folders.find((isPrivate) => real(dirname(withMd)) === real(memoryFile(memories, inMemory("ideas", isPrivate))));
+		return owner === undefined ? undefined : inMemory(`ideas/${basename(withMd)}`, owner);
+	}
+	if (withMd.startsWith("ideas/") || isPrivatePath(withMd)) return /^(private\/)?ideas\/[^/]+\.md$/.test(withMd) ? withMd : undefined;
+	if (withMd.includes("/")) return undefined;
+	const found = folders.map((isPrivate) => inMemory(`ideas/${withMd}`, isPrivate)).find((rel) => existsSync(memoryFile(memories, rel)));
+	return found ?? `ideas/${withMd}`;
 }
 
 /** What the dream_idea_done tool does: close an open idea after an agent made its change. */
 export async function finishIdea(store: IdeaStore, ref: string, summary: string): Promise<string> {
-	const rel = ideaRel(store.memoryRoot, ref);
-	if (!rel) throw new Error(`${ref} is not an idea file in ${join(store.memoryRoot, "ideas")}`);
-	const text = await readFile(join(store.memoryRoot, rel), "utf8").catch(() => undefined);
+	const rel = ideaRel(store.memories, ref);
+	if (!rel) throw new Error(`${ref} is not an idea file in ${memoryFile(store.memories, "ideas")}${store.memories.private ? ` or ${memoryFile(store.memories, "private/ideas")}` : ""}`);
+	const text = await readFile(memoryFile(store.memories, rel), "utf8").catch(() => undefined);
 	if (text === undefined) throw new Error(`${rel} does not exist`);
 	const parsed = parseIdeaFile(text);
 	if (!parsed.ok) throw new Error(`${rel} is not a valid idea: ${parsed.error}`);
