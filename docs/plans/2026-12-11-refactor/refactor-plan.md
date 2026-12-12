@@ -1,0 +1,184 @@
+# Refactor: make pi-dream manageable again
+
+Written 2026-12-11. No behavior changes; features from
+[meta-dreaming-plan.md](../2026-12-04-meta-dreaming/meta-dreaming-plan.md) wait or land after the
+phase that prepares their place.
+
+## Status
+
+Phase 0 in progress. A new session starts at the first phase not marked done in the
+[phases](#phases) table.
+
+## Why
+
+On 2026-12-11 `src/` held 8,100 lines in 38 flat files, and `test/` about 5,600; the whole repository
+was 38 commits from one week. `npm run check` passed (310 tests, 15 seconds), with 96.8% of lines
+and 87.5% of branches covered. Three products (memory, dream and review, builder) shared one folder,
+six modules had grown several jobs each, and small patterns were written again in several places.
+
+### Modules with several jobs
+
+| File | Lines | What it mixes |
+| --- | --- | --- |
+| `src/dream.ts` | 726 | the run folder, the workers and coverage, filing (validate, `resolveTargets`, `VerbatimCheck`, snapshot) |
+| `src/review.ts` | 694 | a 357 line `Review` class; `one`, `oneIdea` and `oneIdeaFile` repeat the Skip, Reject, Edit loop; screens and file writes interleave |
+| `src/format.ts` | 617 | 56 exports: types, frontmatter, the note, candidate and idea parsers, private path rules, `normalizeRemote`, and `readNotes`, which reads the disk |
+| `src/extension.ts` | 614 | a 416 line closure; `startDream` and `startTidy` are copies, `dream()` and `tidy()` share most of their code; a background job's lifecycle is written apart from `launch()` in `build-command.ts` |
+| `src/prompt.ts` | 595 | four prompts; the candidate format examples appear in both the synthesis and the tidy prompt |
+| `src/ideas.ts` | 341 | the idea store, the `/dream-ideas` screens, and build reports |
+
+### Repeated code
+
+- Choosing the private or the shared memory: `rootFor` in `dream.ts`, `Review.rootOf`, `outcomeRoot`
+  in `ideas.ts`. Walking both memories: `listIdeas`, `listPending`, `ideaRel`.
+- `choose` and `Chosen` in `extension.ts` and `build-command.ts`; the model availability check three
+  times.
+- `landedWords` twice, and the copies differ: the one in `build.ts` lacks `applied`.
+- `execFileAsync` and `GIT_TIMEOUT_MS` in six files, while `project.ts` has a `git()` helper.
+- `tilde` twice; `n === 1 ? "" : "s"` 14 times; taking a lock and releasing it in `finally` 4 times.
+- The builder settings described twice: a parse table in `config.ts`, a menu table in
+  `settings.ts`; top level keys parsed one by one.
+- `...(x ? { x } : {})` 26 times; most are not needed without `exactOptionalPropertyTypes`, but each
+  needs a look at the YAML and JSON it feeds.
+
+### Stale documents
+
+- `meta-dreaming-plan.md` still says the builder is not started.
+- `builder-design.md` lists step 9 and the review loop as not committed.
+- `docs/plans/2026-12-02-dream-memory/` describes a finished feature.
+
+## Decisions
+
+- Folders, not flat files with prefixes (`build-*` next to `builder-*` already disagree).
+- Stop for a real `/dream tidy` on the real memory before the filing split (phase 4): it exercises
+  filing and review more than anything else, and a bug is easier to fix before those files move.
+- The risky phases, `jobs.ts` (5) and the review split (6), wait until the rest is done and the
+  tidy trial is reviewed.
+- One commit per phase. Each phase passes `npm run check`, changes no behavior, and touches tests
+  only for import paths, except phase 0, which adds tests.
+- No barrel files: imports name the module that defines what they use.
+
+## Target layout
+
+```text
+src/
+  extension.ts        registration only: hooks, commands, the tool
+  jobs.ts             a background job: lock, status, cancel, settled, failure report
+  core/               no pi imports
+    frontmatter.ts note.ts candidate.ts idea-file.ts
+    memory.ts         memory paths (private/ prefix), file(rel), rootFor, both memories
+    config.ts settings-schema.ts files.ts paths.ts git.ts text.ts
+  dream/   command.ts run.ts workers.ts coverage.ts filing.ts verbatim.ts prompts.ts
+           transcripts.ts sessions.ts guard.ts loader.ts
+  review/  pending.ts apply.ts screens.ts command.ts
+  ideas/   store.ts command.ts
+  build/   command.ts run.ts check.ts checkout.ts copy.ts land.ts review.ts progress.ts
+           folders.ts targets.ts extensions.ts guard.ts prompt.ts
+  ui/      pick.ts completions.ts settings.ts
+```
+
+Tests mirror the folders.
+
+## Phases
+
+| # | Phase | Status |
+| --- | --- | --- |
+| 0 | Safety net | in progress |
+| 1 | Small shared helpers | |
+| 2 | The memory module | |
+| 3 | Split `format.ts` | |
+| | Stop: `/dream tidy` on the real memory, review its proposals | |
+| 4 | Split `dream.ts` | |
+| 7 | Split `ideas.ts` | |
+| 8 | One settings schema | |
+| 9 | Prompts in their own files | |
+| 10 | Folders | |
+| 11 | Documents | |
+| 5 | `jobs.ts` and `dream/command.ts` (waits) | |
+| 6 | Split `review.ts` (waits) | |
+
+### 0. Safety net
+
+- Golden files in `test/golden/` for text other components or models read: the digest, synthesis,
+  tidy and builder prompts and their tasks; serialized notes, every candidate action, idea files
+  with a build, rejected files; the outcome summary; the memory section sessions load; the tooling
+  inventory; a build report and its cleanup commands. `UPDATE_GOLDEN=1 npm test` rewrites them; any
+  other run compares byte for byte.
+- Tests for the branches phases 1 to 3 move and the suite never ran: `/dream tidy` with a model the
+  worker cannot load, a declined tidy releasing the lock, a tidy that cannot be prepared, and a tidy
+  worker that fails, times out or is cancelled.
+
+### 1. Small shared helpers
+
+`core/git.ts` (one runner with a timeout), `core/text.ts` (plural, tilde, kilobytes, shellQuote),
+one `landedWords`, one model choice and availability check, one `withLock`.
+
+### 2. The memory module
+
+The path rules leave `format.ts` (`isPrivatePath`, `inMemory`, `inOwnMemory`, `valid*Path`,
+`notePath*`). Choosing the memory and walking both memories happen in one place.
+
+### 3. Split `format.ts`
+
+Into frontmatter, note, candidate and idea file. `readNotes` moves to the loader, `normalizeRemote`
+to `project.ts`.
+
+### 4. Split `dream.ts`
+
+Into run (folders, manifest, scrub, prune), workers and coverage, filing (validate, targets,
+verbatim check, snapshot). Filing gets one validator per evidence kind, ready for outcome citations
+(layer 2).
+
+### 5. `jobs.ts` and `dream/command.ts` (waits)
+
+Dream and tidy become one start flow with their own steps (prepare, preview, run, file). Build and
+revise use the same job. The idle trigger needs this: it starts a job without a dialog.
+
+### 6. Split `review.ts` (waits)
+
+File changes go to `review/apply.ts`, testable without UI. One Skip, Reject, Edit, Approve loop, with
+handlers for a note, an idea and an idea file.
+
+### 7. Split `ideas.ts`
+
+Into the store and the screens; build reports move to `build/`.
+
+### 8. One settings schema
+
+Parsing in `config.ts` and the menu in `settings.ts` read one table.
+
+### 9. Prompts in their own files
+
+One file per worker and a shared block for the candidate format; the golden files hold the text
+unchanged.
+
+### 10. Folders
+
+A pure move with no content changes, so git sees each file as a full rename. Plain `mv`; the user
+stages and commits.
+
+### 11. Documents
+
+Fix the Status lines of both meta-dreaming designs, archive or delete
+`docs/plans/2026-12-02-dream-memory/`, and add a module map (`docs/architecture.md` or a README
+section).
+
+## Targets
+
+- No file over about 350 lines and no function over about 80, prompt text aside; `extension.ts`
+  under 200.
+- About 5 to 10% fewer lines. The gain is that each file has one job, not a smaller count.
+
+## Where the remaining meta-dreaming work lands
+
+| Work | Module |
+| --- | --- |
+| Layer 2: outcome events as evidence | `dream/filing.ts` (phase 4) |
+| Layer 3: `notes/dream` loaded into the worker | `core/memory.ts`, `dream/prompts.ts` |
+| Idle trigger, duplicate detection | `jobs.ts` (phase 5) |
+| Session index in the private memory | `dream/sessions.ts`, `core/memory.ts` |
+| Per run coverage in the outcome summary | a typed run manifest in `dream/run.ts` |
+
+Not code: the first real builds (`git-root-protection` in `builder.extensions`, the dotfiles check,
+the Rule 1 build, then work-report), `/dream tidy` on the real memory, the private memory move on
+real data.
