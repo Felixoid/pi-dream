@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { expandHome, rulesFile } from "./config.ts";
 import type { Idea } from "./format.ts";
 import { isInside, realPath } from "./paths.ts";
-import { git } from "./project.ts";
+import { git } from "./git.ts";
 import { isLocalSource, npmName, type ToolingCommand, type ToolingSource, type ToolingTool } from "./tooling.ts";
 
 /** What pi reports about the loaded tooling: the same data the dream's tooling list is made from. */

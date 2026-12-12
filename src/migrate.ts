@@ -6,6 +6,7 @@ import type { DreamConfig } from "./config.ts";
 import { writeAtomic } from "./files.ts";
 import { inMemory, parseCandidate, serializeCandidate, stripDatePrefix } from "./format.ts";
 import { sessionPrivacy } from "./privacy.ts";
+import { count, plural } from "./text.ts";
 
 const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
@@ -170,7 +171,7 @@ export function movesIn(text: string, items: readonly MoveItem[]): string[] {
 
 function sessionWords(item: MoveItem): string {
 	const parts = [`${item.private} private`, ...(item.shared > 0 ? [`${item.shared} shared`] : []), ...(item.unknown > 0 ? [`${item.unknown} from other hosts`] : [])];
-	return `${parts.join(", ")} session${item.private + item.shared + item.unknown === 1 ? "" : "s"}`;
+	return `${parts.join(", ")} ${plural(item.private + item.shared + item.unknown, "session")}`;
 }
 
 /**
@@ -189,7 +190,7 @@ export async function runMove(ctx: ExtensionContext, config: DreamConfig): Promi
 		return;
 	}
 	const summary = [
-		`${plan.auto.length} file${plan.auto.length === 1 ? "" : "s"} move to ${config.privateMemoryRoot}: candidates and rejected files citing private sessions, and project notes from private sessions only:`,
+		`${count(plan.auto.length, "file")} move to ${config.privateMemoryRoot}: candidates and rejected files citing private sessions, and project notes from private sessions only:`,
 		...plan.auto.map((i) => `- ${i.rel}`),
 		...(plan.ask.length > 0 ? ["", `${plan.ask.length} other files cite private sessions; you choose them in one list next.`] : []),
 		...(plan.unknown.length > 0 ? ["", `${plan.unknown.length} cite only sessions from other hosts and stay; run this there too.`] : []),
@@ -212,7 +213,7 @@ export async function runMove(ctx: ExtensionContext, config: DreamConfig): Promi
 	}
 	const events = await moveOutcomes(config, moved);
 	const lines = [
-		`pi-dream: moved ${moved.length} file${moved.length === 1 ? "" : "s"} and ${events} outcome event${events === 1 ? "" : "s"} to the private memory.`,
+		`pi-dream: moved ${count(moved.length, "file")} and ${count(events, "outcome event")} to the private memory.`,
 		"Nextcloud and similar services keep old versions and a trash: purge the moved files there by hand.",
 		...(failed.length > 0 ? ["Not moved:", ...failed.map((f) => `- ${f}`)] : []),
 	];

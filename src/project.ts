@@ -1,20 +1,6 @@
-import { execFile } from "node:child_process";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
 import { normalizeRemote } from "./format.ts";
-
-const execFileAsync = promisify(execFile);
-const GIT_TIMEOUT_MS = 5000;
-
-/** The command's trimmed output; undefined when it fails, prints nothing, or git is missing. */
-export async function git(cwd: string, ...args: string[]): Promise<string | undefined> {
-	try {
-		const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS });
-		return stdout.trim() || undefined;
-	} catch {
-		return undefined;
-	}
-}
+import { git } from "./git.ts";
 
 /** A remote that is a local path or file URL differs between hosts, so it cannot name a project. */
 function hostIndependent(url: string): boolean {

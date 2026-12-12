@@ -10,14 +10,14 @@ import { type BuildResult, type BuildRun, reviseBuild, startBuild } from "./buil
 import { freeBranch, useCheckout } from "./checkout.ts";
 import { type DreamConfig, isPackageSource, isThinkingLevel } from "./config.ts";
 import { type IdeaEntry, type IdeaStore, listIdeas, openIdea, relatedIdeas } from "./ideas.ts";
-import { localDate } from "./dream.ts";
-import { acquireBuildLock } from "./lock.ts";
+import { localDate } from "./text.ts";
+import { acquireBuildLock, handOver } from "./lock.ts";
 import { type Memories, memoriesOf } from "./memory.ts";
-import { git } from "./project.ts";
+import { git } from "./git.ts";
 import { searchableSelect } from "./pick.ts";
 import { ideaTitle } from "./review.ts";
 import { type BuildTarget, resolveTarget, type TargetSources } from "./targets.ts";
-import { listWorkerModels } from "./worker-models.ts";
+import { type Chosen, choose, modelAvailable, sessionModel } from "./worker-models.ts";
 
 /** Long enough for npm to answer, short enough that the dialog never waits on it. */
 const UPDATE_CHECK_MS = 10_000;
@@ -90,18 +90,6 @@ async function sortIdeas(open: readonly IdeaEntry[], sources: TargetSources): Pr
 
 function where(b: Buildable): string {
 	return b.target.repo ? `worktree of ${b.target.repo}` : `copy of ${b.target.unit}`;
-}
-
-/** A setting's value and where it came from, for the dialog. */
-export interface Chosen {
-	value?: string;
-	source: string;
-}
-
-function choose(flag: string | undefined, configured: string | undefined, fallback: Chosen): Chosen {
-	if (flag) return { value: flag, source: "flag" };
-	if (configured) return { value: configured, source: "builder settings" };
-	return fallback;
 }
 
 /** Where the build will work, as the dialog says it; throws what would stop the build from starting. */
@@ -360,13 +348,7 @@ async function takeLock(deps: BuildCommandDeps): Promise<(() => Promise<void>) |
 async function startNew(ctx: ExtensionContext, args: BuildArgs, deps: BuildCommandDeps, picked: Buildable, open: readonly IdeaEntry[], updates: () => string[] | undefined): Promise<boolean> {
 	const lock = await takeLock(deps);
 	if (!lock) return false;
-	let started = false;
-	try {
-		started = await confirmAndStart(ctx, args, deps, picked, open, updates, lock);
-		return started;
-	} finally {
-		if (!started) await lock();
-	}
+	return handOver(lock, (release) => confirmAndStart(ctx, args, deps, picked, open, updates, release));
 }
 
 async function confirmAndStart(
@@ -388,15 +370,11 @@ async function confirmAndStart(
 	}
 	const installersFor = (log: string) => buildInstallers({ agentDir: config.agentDir, dreamDir: config.dreamDir, cwd: ctx.cwd }, env, log);
 	const extensions = knownExtensions(config, installersFor(join(config.dreamDir, "extensions", "install.log")));
-	const session: Chosen = ctx.model ? { value: `${ctx.model.provider}/${ctx.model.id}`, source: "session" } : { source: "pi's default" };
-	const model = choose(args.model, config.builder.model, session);
-	const thinking = choose(args.thinking, config.builder.thinking, { source: "default" });
-	if (model.value) {
-		const available = await listWorkerModels(env, extensions);
-		if (available && !available.has(model.value)) {
-			tell(`pi-dream: model ${model.value} (${model.source}) is not available to the builder; add the extension that provides it to builder.extensions or workerExtensions with /dream config.`, "error");
-			return false;
-		}
+	const model = choose(args.model, { value: config.builder.model, source: "builder settings" }, sessionModel(ctx.model));
+	const thinking = choose(args.thinking, { value: config.builder.thinking, source: "builder settings" }, { source: "default" });
+	if (!(await modelAvailable(model.value, env, extensions))) {
+		tell(`pi-dream: model ${model.value} (${model.source}) is not available to the builder; add the extension that provides it to builder.extensions or workerExtensions with /dream config.`, "error");
+		return false;
 	}
 	const warning = await dirtyTarget(picked.target, args);
 	const related = relatedIdeas(picked.entry, open);

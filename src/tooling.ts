@@ -1,3 +1,5 @@
+import { tilde } from "./text.ts";
+
 /** What `pi.getCommands()` and `pi.getAllTools()` report, reduced to what the inventory needs. */
 export interface ToolingSource {
 	path: string;
@@ -26,10 +28,6 @@ const MAX_DESCRIPTION = 200;
 function short(text: string | undefined): string {
 	const line = (text ?? "").replace(/\s+/g, " ").trim();
 	return line.length > MAX_DESCRIPTION ? `${line.slice(0, MAX_DESCRIPTION - 1)}…` : line;
-}
-
-function tilde(path: string, home: string): string {
-	return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 /** pi's own rule for a package source that names a local path rather than npm, git or a URL. */

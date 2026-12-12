@@ -23,6 +23,7 @@ import type { ModelChoice } from "./completions.ts";
 import { writeAtomic } from "./files.ts";
 import { runMove } from "./migrate.ts";
 import { searchableSelect } from "./pick.ts";
+import { tilde } from "./text.ts";
 import { UNAVAILABLE_HINT } from "./worker-models.ts";
 
 type Kind = "model" | "thinking" | "number" | "text" | "list" | "extensions" | "sources" | "choice" | "json" | "section";
@@ -102,12 +103,6 @@ function modelOptions(models: readonly ModelChoice[], workerModels: ReadonlySet<
 }
 
 const DONE = "Done";
-
-/** Stored as `~/…` when under home, so one config works on hosts with the same layout. */
-function tilde(path: string, home: string): string {
-	if (path === home) return "~";
-	return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-}
 
 /** How one extension list is picked: the worker's takes paths, the builder's also package sources and built-ins. */
 interface ExtensionList {

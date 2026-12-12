@@ -69,7 +69,8 @@ const DONE = "Mark as done";
 const DROP = "Drop it";
 const BACK = "Back";
 
-function landedWords(build: IdeaBuild): string {
+/** Where a build's change is: applied or not for a copy; committed, or merged into the user's checkout, for a worktree. */
+export function landedWords(build: IdeaBuild): string {
 	if (build.kind === "copy") return build.landed ? "applied" : "not applied";
 	if (build.applied) return "landed in your checkout";
 	return build.landed ? "committed" : "not committed";

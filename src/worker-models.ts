@@ -38,3 +38,28 @@ export async function listWorkerModels(env: Record<string, string | undefined>, 
 }
 
 export const UNAVAILABLE_HINT = "not available to the worker; add the extension that provides it to workerExtensions with /dream config";
+
+/** A model or thinking level and where it came from, for a preview. */
+export interface Chosen {
+	value?: string;
+	source: string;
+}
+
+/** A flag beats the settings, which beat the fallback. */
+export function choose(flag: string | undefined, configured: Chosen, fallback: Chosen): Chosen {
+	if (flag) return { value: flag, source: "flag" };
+	if (configured.value) return configured;
+	return fallback;
+}
+
+/** The session's model, or pi's default when the session has none. */
+export function sessionModel(model: { provider: string; id: string } | undefined): Chosen {
+	return model ? { value: `${model.provider}/${model.id}`, source: "session" } : { source: "pi's default" };
+}
+
+/** False only when pi lists the models a worker with these extensions can use, and the chosen one is not among them. */
+export async function modelAvailable(model: string | undefined, env: Record<string, string | undefined>, extensions: readonly string[]): Promise<boolean> {
+	if (!model) return true;
+	const available = await listWorkerModels(env, extensions);
+	return !available || available.has(model);
+}

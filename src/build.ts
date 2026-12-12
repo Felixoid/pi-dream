@@ -1,30 +1,26 @@
-import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { type Installers, resolveBuilderExtensions } from "./builder-extensions.ts";
 import { resolveCheck, runCheck } from "./build-check.ts";
 import { type DreamConfig, rulesFile } from "./config.ts";
 import { applyCopy, prepareCopy, writeChangeDiff } from "./copy.ts";
-import { localDate } from "./dream.ts";
+import { count, localDate } from "./text.ts";
 import { prepareCheckout, useCheckout, type Worktree } from "./checkout.ts";
 import type { BuildCheck, IdeaBuild } from "./format.ts";
-import { type IdeaEntry, markBuildFailed, markBuilt, markRevised } from "./ideas.ts";
+import { type IdeaEntry, landedWords, markBuildFailed, markBuilt, markRevised } from "./ideas.ts";
 import { memoriesOf } from "./memory.ts";
-import { git } from "./project.ts";
+import { git, gitMessage, runGit } from "./git.ts";
 import { builderPrompt, builderRetryTask, builderReviseTask, builderTask, type InlinedFile } from "./prompt.ts";
 import { ideaTitle } from "./review.ts";
 import type { BuildTarget } from "./targets.ts";
 import { type PiEvent, spawnPi, type Worker } from "./worker.ts";
 
-const execFileAsync = promisify(execFile);
 const GUARD = fileURLToPath(new URL("./builder-guard.ts", import.meta.url));
 const ROUNDS = 2;
 /** How much of a failing check's output the second round gets in its task; the full log is a file away. */
 const TAIL_LINES = 100;
-const COMMIT_TIMEOUT_MS = 60_000;
 const CANCELLED = "the build was cancelled";
 const LEGACY_UNSET = new Set(["none", "pi's default"]);
 
@@ -161,14 +157,12 @@ export function commitMessage(reply: string): string | undefined {
 async function commitLeftovers(dir: string, message: string, folder: string, env: Record<string, string | undefined>): Promise<string | undefined> {
 	const file = join(folder, "commit-message.txt");
 	await writeFile(file, `${message}\n`);
-	const options = { timeout: COMMIT_TIMEOUT_MS, env: { ...process.env, ...env } };
 	try {
-		await execFileAsync("git", ["-C", dir, "add", "-A"], options);
-		await execFileAsync("git", ["-C", dir, "commit", "-q", "-F", file], options);
+		await runGit(["-C", dir, "add", "-A"], { env });
+		await runGit(["-C", dir, "commit", "-q", "-F", file], { env });
 		return undefined;
 	} catch (error) {
-		const stderr = (error as { stderr?: string }).stderr?.trim();
-		return `pi-dream could not commit: ${stderr || (error as Error).message}`;
+		return `pi-dream could not commit: ${gitMessage(error)}`;
 	}
 }
 
@@ -219,11 +213,6 @@ function ideaBuild(session: Session, check: BuildCheck, landed: boolean, date: s
 	if (session.checkout.kind === "copy") return { kind: "copy", ...common, target: session.unit };
 	const { repo, branch, base } = session.checkout.worktree;
 	return { kind: "worktree", ...common, repo, branch, base };
-}
-
-function landedWords(build: IdeaBuild): string {
-	if (build.kind === "copy") return build.landed ? "applied" : "not applied";
-	return build.landed ? "committed" : "not committed";
 }
 
 /** The build folder, the extensions, the checkout and the prompt; a NotStarted error leaves the idea untouched. */
@@ -370,7 +359,7 @@ async function settle(session: Session, rounds: { check: BuildCheck; reply: stri
 	session.onProgress?.({ phase: "landing" });
 	const { landed, note } = await finish(session, rounds.reply, rounds.check);
 	const build = ideaBuild(session, rounds.check, landed, date);
-	const words = `check ${rounds.check} after ${rounds.ran} round${rounds.ran === 1 ? "" : "s"}, ${landedWords(build)}${note ? `; ${note}` : ""}`;
+	const words = `check ${rounds.check} after ${count(rounds.ran, "round")}, ${landedWords(build)}${note ? `; ${note}` : ""}`;
 	await writeManifest(session.folder, { status: "built", landed, summary: words });
 	return { build, words };
 }

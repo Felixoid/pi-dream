@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { copyFile, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { promisify } from "node:util";
+import { diffNoIndex } from "./git.ts";
 
-const execFileAsync = promisify(execFile);
 
 /** Not the user's change, and never written back to the live files. */
 const SKIPPED = new Set([".git", "node_modules"]);
@@ -101,18 +99,6 @@ export async function restoreCopy(unit: string, folder: string): Promise<string[
 	return land(unit, checkout, original);
 }
 
-async function diffFiles(cwd: string, a: string, b: string): Promise<string> {
-	try {
-		await execFileAsync("git", ["diff", "--no-index", "--no-color", "--", a, b], { cwd });
-		return "";
-	} catch (error) {
-		// Exit code 1 means the files differ, and the diff is on stdout.
-		const failure = error as { code?: number; stdout?: string; stderr?: string };
-		if (failure.code === 1 && failure.stdout !== undefined) return failure.stdout;
-		throw new Error(`git diff failed: ${failure.stderr?.trim() || (error as Error).message}`);
-	}
-}
-
 /** `<folder>/change.diff`: one diff per file Apply would write, so it shows exactly what Apply does. */
 export async function writeChangeDiff(folder: string): Promise<string[]> {
 	const { original, checkout } = await sides(folder);
@@ -121,7 +107,7 @@ export async function writeChangeDiff(folder: string): Promise<string[]> {
 	for (const rel of paths) {
 		const a = original.has(rel) ? `original/${rel}` : "/dev/null";
 		const b = checkout.has(rel) ? `checkout/${rel}` : "/dev/null";
-		parts.push(await diffFiles(folder, a, b));
+		parts.push(await diffNoIndex(folder, a, b));
 	}
 	await writeFile(join(folder, "change.diff"), parts.join(""));
 	return paths;

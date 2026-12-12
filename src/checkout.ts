@@ -1,13 +1,9 @@
-import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { realPath } from "./paths.ts";
-import { git } from "./project.ts";
+import { git, gitMessage, runGit } from "./git.ts";
 
-const execFileAsync = promisify(execFile);
-const GIT_TIMEOUT_MS = 60_000;
 /** Enough for a build branch left over from every discard of one idea. */
 const MAX_BRANCH_SUFFIX = 100;
 
@@ -23,10 +19,9 @@ export interface Worktree {
 /** Runs git and throws with git's own message, for the steps whose failure the user must see. */
 async function gitOrThrow(cwd: string, ...args: string[]): Promise<void> {
 	try {
-		await execFileAsync("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS });
+		await runGit(["-C", cwd, ...args]);
 	} catch (error) {
-		const stderr = (error as { stderr?: string }).stderr?.trim();
-		throw new Error(`git ${args[0]} failed: ${stderr || (error as Error).message}`);
+		throw new Error(`git ${args[0]} failed: ${gitMessage(error)}`);
 	}
 }
 

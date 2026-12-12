@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phase 0 done (325 tests). A new session starts at the first phase not marked done in the
+Phases 0 and 1 done (325 tests). A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
 ## Why
@@ -84,7 +84,7 @@ Tests mirror the folders.
 | # | Phase | Status |
 | --- | --- | --- |
 | 0 | Safety net | done |
-| 1 | Small shared helpers | |
+| 1 | Small shared helpers | done |
 | 2 | The memory module | |
 | 3 | Split `format.ts` | |
 | | Stop: `/dream tidy` on the real memory, review its proposals | |
@@ -112,6 +112,14 @@ Tests mirror the folders.
 
 `core/git.ts` (one runner with a timeout), `core/text.ts` (plural, tilde, kilobytes, shellQuote),
 one `landedWords`, one model choice and availability check, one `withLock`.
+
+As built: `src/git.ts` (`runGit`, `runGitBuffer`, `git` for quick queries, `gitMessage`,
+`diffNoIndex`) and `src/text.ts` (`plural`, `count`, `tilde`, `localDate`), flat until phase 10.
+`kilobytes` and `shellQuote` stay next to their only caller. `landedWords` lives in `ideas.ts`;
+`Chosen`, `choose`, `sessionModel` and `modelAvailable` in `worker-models.ts`; `handOver` in
+`lock.ts`, which also merged `startDream` and `startTidy` into `startWorker`. One change in
+behavior: the copy build's `git diff --no-index` now has the same 60 second timeout and 64 MB
+buffer as the other git calls, where it had no timeout and node's 1 MB buffer.
 
 ### 2. The memory module
 

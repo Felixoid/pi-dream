@@ -5,7 +5,7 @@ import type { IdeaBuild } from "./format.ts";
 import { listIdeas } from "./ideas.ts";
 import type { Memories } from "./memory.ts";
 import { isInside, realPath } from "./paths.ts";
-import { git } from "./project.ts";
+import { git } from "./git.ts";
 
 /** What pruning needs from a build's run.json: a worktree inside the folder is git's to remove. */
 async function worktreeOf(folder: string): Promise<{ repo: string; checkout: string } | undefined> {

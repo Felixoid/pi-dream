@@ -39,3 +39,17 @@ export function acquireDreamLock(dreamDir: string): Promise<(() => Promise<void>
 export function acquireBuildLock(dreamDir: string): Promise<(() => Promise<void>) | number> {
 	return acquireLock(join(dreamDir, "build.lock"));
 }
+
+/**
+ * Runs `start` with the lock's release. When `start` returns true, it started a background job that
+ * releases the lock when it ends; otherwise, or when it throws, the lock is released here.
+ */
+export async function handOver(release: () => Promise<void>, start: (release: () => Promise<void>) => Promise<boolean>): Promise<boolean> {
+	let started = false;
+	try {
+		started = await start(release);
+		return started;
+	} finally {
+		if (!started) await release();
+	}
+}

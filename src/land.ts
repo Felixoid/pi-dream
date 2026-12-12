@@ -1,24 +1,17 @@
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { promisify } from "node:util";
 import type { IdeaBuild } from "./format.ts";
+import { diffNoIndex, runGit, runGitBuffer } from "./git.ts";
 
-const execFileAsync = promisify(execFile);
-const GIT_TIMEOUT_MS = 60_000;
-const MAX_BUFFER = 64 * 1024 * 1024;
-
-async function gitText(cwd: string, ...args: string[]): Promise<string> {
-	const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER });
-	return stdout;
+function gitText(cwd: string, ...args: string[]): Promise<string> {
+	return runGit(["-C", cwd, ...args]);
 }
 
 /** A file's content at a commit, or undefined when the commit does not have it. */
 async function atCommit(repo: string, commit: string, path: string): Promise<Buffer | undefined> {
 	try {
-		const { stdout } = await execFileAsync("git", ["-C", repo, "show", `${commit}:${path}`], { encoding: "buffer", timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER });
-		return stdout;
+		return await runGitBuffer(["-C", repo, "show", `${commit}:${path}`]);
 	} catch {
 		return undefined;
 	}
@@ -42,15 +35,8 @@ export async function worktreeDiff(build: IdeaBuild): Promise<string> {
 	const tracked = await gitText(build.checkout, "diff", "--no-color", build.base);
 	const untracked = (await gitText(build.checkout, "ls-files", "--others", "--exclude-standard")).split("\n").filter(Boolean);
 	const added: string[] = [];
-	for (const path of untracked) {
-		try {
-			await execFileAsync("git", ["-C", build.checkout, "diff", "--no-index", "--no-color", "--", "/dev/null", path], { timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER });
-		} catch (error) {
-			// Exit code 1 means the files differ, and the diff is on stdout.
-			const failure = error as { code?: number; stdout?: string };
-			if (failure.code === 1 && failure.stdout) added.push(failure.stdout);
-		}
-	}
+	// A new file git cannot diff is left out of the view; landing still writes it.
+	for (const path of untracked) added.push(await diffNoIndex(build.checkout, "/dev/null", path).catch(() => ""));
 	return tracked + added.join("");
 }
 
@@ -63,8 +49,7 @@ async function mergeFile(scratch: string, ours: Buffer, base: Buffer, theirs: Bu
 	await writeFile(files.theirs, theirs);
 	const labels = ["-L", "your checkout", "-L", "base", "-L", "build"];
 	try {
-		const { stdout } = await execFileAsync("git", ["merge-file", "-p", ...labels, files.ours, files.base, files.theirs], { encoding: "buffer", timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER });
-		return { content: stdout, conflicts: false };
+		return { content: await runGitBuffer(["merge-file", "-p", ...labels, files.ours, files.base, files.theirs]), conflicts: false };
 	} catch (error) {
 		// A positive exit code counts the conflicts, and stdout holds the text with markers; a negative one is an error, such as a binary file.
 		const failure = error as { code?: number; stdout?: Buffer };

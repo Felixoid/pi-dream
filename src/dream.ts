@@ -28,6 +28,7 @@ import { type Memories, memoriesOf, memoryFile } from "./memory.ts";
 import { appendOutcome, candidateKind, readOutcomes, renderOutcomes } from "./outcomes.ts";
 import { type ContextFile, digestPrompt, digestTask, tidyPrompt, tidyTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
+import { localDate } from "./text.ts";
 import { createRunFolder, findSecret, prepareTranscript, type Transcript } from "./transcripts.ts";
 import { spawnPi, type Worker, type WorkerOptions, type WorkerResult } from "./worker.ts";
 
@@ -84,11 +85,6 @@ export function batchEntries<T>(items: readonly T[], size: (item: T) => number, 
 	}
 	if (current.length > 0) batches.push(current);
 	return batches;
-}
-
-export function localDate(date: Date): string {
-	const pad = (n: number) => String(n).padStart(2, "0");
-	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /** Copies only regular `.md` files and plain folders; symlinks in the synced memory are skipped. */
