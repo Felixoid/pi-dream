@@ -1,0 +1,30 @@
+# How past proposals fared
+
+The last 17 outcomes of dream proposals, from every host. Learn from the reasons: what the
+user rejects, what they change before approving, and what never gets past filing. This is not a score.
+
+## Review
+
+- core
+  - 2 approved, 1 after edits: body reworded; when rewritten
+- situational
+  - 3 rejected: too niche ×2; belongs to a project
+- project
+  - 1 skipped for later
+- idea
+  - 1 approved, 1 after edits: body shorter
+
+## Filing
+
+- dropped before review: copied text; over the limit; unknown citation
+- supports applied without review: notes/core/step-back.md
+
+## Ideas acted on
+
+- done by a session: rule1 (Added the rule to AGENTS.md.)
+- dropped by the user: lens (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…)
+- build built: work-report
+
+## Friction skipped more than once
+
+- pi-lens, skipped in 2 dreams; last reason: still upstream

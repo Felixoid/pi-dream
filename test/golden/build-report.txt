@@ -1,0 +1,26 @@
+=== worktree report ===
+Built in a worktree on 2026-12-11, check passed, landed in your checkout.
+Checkout: /dreams/builds/20261211-1200 work-report/checkout
+Branch: dream/work-report from abc1234
+
+No summary in /dreams/builds/20261211-1200 work-report.
+=== worktree cleanup ===
+git -C /home/u/dotfiles worktree remove '/dreams/builds/20261211-1200 work-report/checkout'
+git -C /home/u/dotfiles branch -D dream/work-report
+rm -rf '/dreams/builds/20261211-1200 work-report'
+=== worktree in the user's checkout, cleanup ===
+rm -rf '/dreams/builds/20261211-1200 work-report'
+=== copy report ===
+Built in a copy on 2026-12-11, check none, applied.
+Checkout: /dreams/builds/20261211-1300-agents/checkout
+Live files: /home/u/.pi/agent/AGENTS.md
+
+No summary in /dreams/builds/20261211-1300-agents.
+=== copy not applied report ===
+Built in a copy on 2026-12-11, check none, not applied.
+Checkout: /dreams/builds/20261211-1300-agents/checkout
+Live files: /home/u/.pi/agent/AGENTS.md
+
+No summary in /dreams/builds/20261211-1300-agents.
+=== copy cleanup ===
+rm -rf /dreams/builds/20261211-1300-agents

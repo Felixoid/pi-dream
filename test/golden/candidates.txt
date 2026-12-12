@@ -1,0 +1,134 @@
+=== new ===
+---
+action: new
+target: notes/situational/step-back.md
+created: 2026-12-02T12:00:00.000Z
+evidence:
+  - "mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e a1b2c3d4: the user asked whether it was getting too complex"
+rationale: A short question flipped the approach.
+---
+---
+kind: situational
+when: patches for the same class of bug pile up
+status: active
+seen:
+  - mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e
+updated: 2026-12-02
+---
+Step back and look for the structure that creates the class.
+
+=== support ===
+---
+action: support
+target: notes/core/x.md
+target_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+evidence:
+  - "mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e a1b2c3d4: the user asked whether it was getting too complex"
+rationale: Seen again.
+---
+
+=== revise ===
+---
+action: revise
+target: private/notes/project/locks.md
+target_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+evidence:
+  - "mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e a1b2c3d4: the user asked whether it was getting too complex"
+rationale: Sharper.
+---
+---
+kind: project
+project:
+  - github.com/clickhouse/clickhouse
+  - github.com/acme/internal
+when: touching RWLock code
+status: active
+owner: felix
+---
+Look for the structure first.
+
+=== retire ===
+---
+action: retire
+target: notes/core/old.md
+target_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+origin: tidy
+basis:
+  - notes/core/old.md
+rationale: A standing rule covers it.
+---
+
+=== merge ===
+---
+action: merge
+target: notes/core/a.md
+sources:
+  - path: notes/core/a.md
+    sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - path: notes/core/b.md
+    sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+evidence:
+  - "mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e a1b2c3d4: the user asked whether it was getting too complex"
+rationale: Two notes say the same thing.
+---
+---
+kind: core
+status: active
+---
+One lesson in place of two.
+
+=== idea ===
+---
+action: idea
+target: skill
+name: work-report
+change: revise
+upstream: "false"
+project: github.com/o/r
+evidence:
+  - "mc-fel 2026-12-02 01a22dcf-cc89-76e0-9ed5-83a5148f988e a1b2c3d4: the user asked whether it was getting too complex"
+rationale: Wrong claims twice.
+---
+## Problem
+Claims go unchecked.
+
+## Change
+Verify sources.
+
+## Check
+Fewer wrong claims.
+
+=== idea-revise ===
+---
+action: idea-revise
+file: ideas/pi-lens-read-widening.md
+file_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+absorbs:
+  - path: ideas/pi-lens-hash-context.md
+    sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+target: extension
+name: pi-lens
+change: revise
+upstream: "true"
+origin: tidy
+basis:
+  - ideas/pi-lens-read-widening.md
+  - ideas/pi-lens-hash-context.md
+rationale: Both ask pi-lens to stop widening reads.
+---
+## Problem
+Reads widen.
+
+=== idea-close ===
+---
+action: idea-close
+file: private/ideas/old.md
+file_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+close: done
+origin: tidy
+basis:
+  - private/ideas/old.md
+  - ideas/newer.md
+rationale: The newer idea's change already covers it.
+---
+

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { batchEntries, readCoverage } from "../src/dream.ts";
 import { createDreamExtension } from "../src/extension.ts";
 import { parseCandidate, sha256 } from "../src/format.ts";
+import { assertGolden, sections } from "./golden.ts";
 import { confirmYes, fakeCtx, fakePi, gitRepo, tempRoot, type WorkerPlan, writePlanWorker, writeSession } from "./helpers.ts";
 
 const NOW = () => new Date("2026-12-02T12:00:00Z");
@@ -763,4 +764,92 @@ test("without private paths a dream files as before and names no private memory"
 	const invocation = JSON.parse(readFileSync(join(runDir!, "fake-invocation.json"), "utf8")) as { prompt: string; runDir: string[] };
 	assert.ok(!invocation.runDir.includes("private"));
 	assert.doesNotMatch(invocation.prompt, /private\//);
+});
+
+test("/dream tidy with a model the worker cannot load stops before any run folder is made", async () => {
+	const t = setup({ plan: {}, config: { model: "acme/gpt-x" } });
+	t.note("notes/core/a.md", ACTIVE_CORE("A."));
+	await t.start();
+	await t.run("tidy", []);
+	assert.equal(t.session.dialogs.length, 0);
+	assert.deepEqual(t.runDirs(), []);
+	assert.match(t.messages(), /model acme\/gpt-x \(config\) is not available to the worker; add the extension that provides it to workerExtensions/);
+	assert.ok(!existsSync(join(t.agentDir, "dreams", "dream.lock")), "the lock is released");
+});
+
+test("a declined /dream tidy deletes its run folder and releases the lock for the next one", async () => {
+	const t = setup({ plan: {} });
+	t.note("notes/core/a.md", ACTIVE_CORE("A."));
+	await t.start();
+	await t.run("tidy", [() => false]);
+	assert.match(t.messages(), /pi-dream: tidy not started\./);
+	assert.deepEqual(t.runDirs(), []);
+	assert.ok(!existsSync(join(t.agentDir, "dreams", "dream.lock")), "the lock is released");
+	await t.run("tidy", [() => false]);
+	assert.equal(t.session.dialogs.length, 2, "the next tidy gets its preview");
+});
+
+test("a /dream tidy that cannot be prepared says why", async () => {
+	const t = setup();
+	const pi = fakePi();
+	const env = { PI_DREAM_MEMORY: join(t.agentDir, "dreams"), PI_DREAM_WORKER_COMMAND: `${process.execPath} ${writePlanWorker(t.root)}` };
+	createDreamExtension({ agentDir: t.agentDir, home: t.root, hostname: "mc-fel", env, now: NOW }).extension(pi.api);
+	const session = fakeCtx({ cwd: t.root });
+	await pi.command("dream", "tidy", session.ctx);
+	assert.match(session.notifications.map((n) => n.message).join("\n"), /could not prepare the tidy: .*memory root/);
+	assert.ok(!existsSync(join(t.agentDir, "dreams", "dream.lock")), "the lock is released");
+});
+
+test("a /dream tidy worker that exits non-zero files nothing and shows its log path", async () => {
+	const t = setup({ plan: { files: { "retire.md": "---\naction: retire\ntarget: notes/core/a.md\norigin: tidy\nbasis:\n  - notes/core/a.md\nrationale: R.\n---\n" }, exitCode: 3 } });
+	t.note("notes/core/a.md", ACTIVE_CORE("A."));
+	await t.start();
+	await t.run("tidy");
+	assert.deepEqual(t.candidates(), []);
+	const [runDir] = t.runDirs();
+	assert.ok(t.messages().includes(`pi-dream: the tidy worker exited with code 3; nothing filed. Log: ${join(runDir!, "worker.log")}`), t.messages());
+	assert.equal(JSON.parse(readFileSync(join(runDir!, "run.json"), "utf8")).status, "failed");
+	assert.ok(!existsSync(join(runDir!, "notes")), "the memory copies are scrubbed");
+	assert.ok(!existsSync(join(t.agentDir, "dreams", "dream.lock")), "the lock is released");
+});
+
+test("a /dream tidy worker past workerTimeoutMinutes is stopped, and /dream cancel stops one too; neither files anything", async () => {
+	const retire = "---\naction: retire\ntarget: notes/core/a.md\norigin: tidy\nbasis:\n  - notes/core/a.md\nrationale: R.\n---\n";
+	const t = setup({ plan: { files: { "retire.md": retire }, sleepMs: 30_000 }, config: { workerTimeoutMinutes: 1 } });
+	t.note("notes/core/a.md", ACTIVE_CORE("A."));
+	await t.start();
+	const realSetTimeout = globalThis.setTimeout;
+	globalThis.setTimeout = ((fn: () => void, ms?: number) => realSetTimeout(fn, ms === 60_000 ? 200 : ms)) as typeof setTimeout;
+	try {
+		await t.run("tidy");
+	} finally {
+		globalThis.setTimeout = realSetTimeout;
+	}
+	assert.match(t.messages(), /pi-dream: the worker ran longer than 1 minutes and was stopped; nothing filed\./);
+	const [timedOut] = t.runDirs();
+	assert.equal(JSON.parse(readFileSync(join(timedOut!, "run.json"), "utf8")).status, "timeout");
+
+	rmSync(join(t.agentDir, "dreams", "runs"), { recursive: true, force: true });
+	t.session.respond.push(confirmYes);
+	await t.pi.command("dream", "tidy", t.session.ctx);
+	await new Promise((r) => setTimeout(r, 300));
+	await t.pi.command("dream", "cancel", t.session.ctx);
+	await t.dream.settled();
+	assert.match(t.messages(), /pi-dream: tidy cancelled; nothing filed\./);
+	const [cancelled] = t.runDirs();
+	assert.equal(JSON.parse(readFileSync(join(cancelled!, "run.json"), "utf8")).status, "cancelled");
+	assert.deepEqual(t.candidates(), []);
+	assert.ok(!existsSync(join(t.agentDir, "dreams", "dream.lock")), "the lock is released");
+});
+
+test("golden: the dream and tidy previews, word for word", async () => {
+	const t = setup({ sessions: 2, plan: {} });
+	t.note("notes/core/a.md", ACTIVE_CORE("A."));
+	t.note("ideas/x.md", "---\nstatus: open\ntarget: skill\nname: x\nchange: revise\nupstream: false\n---\n## Problem\nP.\n");
+	await t.start();
+	await t.run("--model flag/model --keep-digests", [() => false]);
+	await t.run("tidy --thinking high", [() => false]);
+	const stable = (text: string) => text.replaceAll(t.root, "<root>").replace(/runs\/\d{8}-\d{6}-[0-9a-f]{6}/g, "runs/<id>");
+	const [dream, tidy] = t.session.dialogs.map((d) => stable("message" in d ? d.message : ""));
+	assertGolden("previews", sections({ dream: dream ?? "", tidy: tidy ?? "" }));
 });

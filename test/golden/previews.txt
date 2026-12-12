@@ -1,0 +1,16 @@
+=== dream ===
+2 new sessions (1 KB of transcripts)
+- 2026-12-02 <root> (1 KB)
+- 2026-12-01 <root> (1 KB)
+Digests: 1 worker, up to 3 at a time, then one synthesis worker; digests are kept in the run folder
+Model: flag/model (flag)
+Thinking: pi's default (default)
+Run folder: <root>/agent/dreams/runs/<id>
+Memory: <root>/memory (host mc-fel)
+=== tidy ===
+One worker reads 1 active note and 1 open idea, with rejected/ and the outcomes, and proposes merges, splits, moves, retirements and closed ideas.
+No sessions are read or marked dreamed; the proposals go to /dream-review.
+Model: test/model (session)
+Thinking: high (flag)
+Run folder: <root>/agent/dreams/runs/<id>
+Memory: <root>/memory (host mc-fel)

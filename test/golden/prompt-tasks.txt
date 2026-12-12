@@ -1,0 +1,6 @@
+=== digest ===
+Digest now: follow your pi-dream instructions, write one digest per transcript to /run/digests/, then reply with one line.
+=== synthesis ===
+Dream now: follow your pi-dream instructions, write your proposals to /run/out/, then reply with the counts and the skipped friction.
+=== tidy ===
+Tidy now: follow your pi-dream instructions, write your proposals to /run/out/, then reply with one line per proposal.

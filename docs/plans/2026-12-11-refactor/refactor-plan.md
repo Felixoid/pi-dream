@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phase 0 in progress. A new session starts at the first phase not marked done in the
+Phase 0 done (325 tests). A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
 ## Why
@@ -83,7 +83,7 @@ Tests mirror the folders.
 
 | # | Phase | Status |
 | --- | --- | --- |
-| 0 | Safety net | in progress |
+| 0 | Safety net | done |
 | 1 | Small shared helpers | |
 | 2 | The memory module | |
 | 3 | Split `format.ts` | |

@@ -1,0 +1,26 @@
+# The user's tooling
+
+Who owns each item: yours (the user edits it; with source at, edit that checkout, not the installed copy), project (a repository's own), or package, upstream (installed; changes go to its maintainers).
+
+## Skills
+
+- work-report: Generate a work report for a period. (~/.pi/agent/skills/work-report/SKILL.md; yours)
+
+## Prompt templates
+
+- /review: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (~/.pi/agent/prompts/review.md; yours)
+
+## Extensions
+
+- ~/.pi/agent/extensions/guard.ts (yours)
+  - hooks only: registers no command or tool
+- ~/.pi/agent/npm/node_modules/@felixoid/py-yank/index.ts (yours, source at ~/src/pi-yank)
+  - tool yank: no description
+- ~/.pi/agent/npm/node_modules/pi-lens/index.ts (package, upstream)
+  - tool lens: Diagnostics
+- ~/src/pi-dream/index.ts (yours)
+  - /dream: Dream over sessions
+- /work/.pi/extensions/hook.ts (project)
+  - hooks only: registers no command or tool
+- /work/.pi/extensions/local.ts (project)
+  - /local: no description

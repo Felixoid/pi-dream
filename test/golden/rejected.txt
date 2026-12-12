@@ -1,0 +1,130 @@
+=== new ===
+---
+action: new
+target: notes/situational/step-back.md
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: A short question flipped the approach.
+
+Proposed note:
+when: patches for the same class of bug pile up
+Step back and look for the structure that creates the class.
+
+=== support ===
+---
+action: support
+target: notes/core/x.md
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: Seen again.
+
+=== revise ===
+---
+action: revise
+target: private/notes/project/locks.md
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: Sharper.
+
+Proposed note:
+when: touching RWLock code
+Look for the structure first.
+
+=== retire ===
+---
+action: retire
+target: notes/core/old.md
+origin: tidy
+basis:
+  - notes/core/old.md
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: A standing rule covers it.
+
+=== merge ===
+---
+action: merge
+target: notes/core/a.md
+sources:
+  - notes/core/a.md
+  - notes/core/b.md
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: Two notes say the same thing.
+
+Proposed note:
+One lesson in place of two.
+
+=== idea ===
+---
+action: idea
+target: skill
+name: work-report
+change: revise
+upstream: "false"
+project: github.com/o/r
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: Wrong claims twice.
+
+Proposed idea:
+## Problem
+Claims go unchecked.
+
+## Change
+Verify sources.
+
+## Check
+Fewer wrong claims.
+
+=== idea-revise ===
+---
+action: idea-revise
+target: extension
+name: pi-lens
+change: revise
+upstream: "true"
+file: ideas/pi-lens-read-widening.md
+absorbs:
+  - ideas/pi-lens-hash-context.md
+origin: tidy
+basis:
+  - ideas/pi-lens-read-widening.md
+  - ideas/pi-lens-hash-context.md
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: Both ask pi-lens to stop widening reads.
+
+Proposed idea:
+## Problem
+Reads widen.
+
+=== idea-close ===
+---
+action: idea-close
+file: private/ideas/old.md
+close: done
+origin: tidy
+basis:
+  - private/ideas/old.md
+  - ideas/newer.md
+from: mc-fel
+rejected: 2026-12-11
+reason: too niche
+---
+Rationale: The newer idea's change already covers it.
+

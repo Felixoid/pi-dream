@@ -1,0 +1,28 @@
+=== text ===
+These notes are lessons from past sessions with this user, distilled by a dream and approved by the user. Apply the ones that fit the current task; they describe how the user and you work best together.
+
+## Core notes
+
+### notes/core/a.md
+Answer the question asked.
+
+### private/notes/core/b.md
+Say what you checked.
+
+## Project notes for github.com/o/r
+
+### notes/project/short.md
+Run make first.
+
+## More project notes for github.com/o/r
+
+Over the memory budget; open one with read when it applies:
+- /own/notes/project/long.md: touching the lock code
+
+## Situational notes
+
+Open one with read when its situation applies:
+- /mem/notes/situational/c.md: debugging CI
+- /own/notes/situational/d.md: reading private logs
+=== warnings ===
+memory budget 420 bytes: listed as an index instead of in full: private/notes/project/long.md

@@ -1,0 +1,108 @@
+=== open ===
+---
+status: open
+target: skill
+name: work-report
+change: revise
+upstream: "false"
+project: github.com/o/r
+seen:
+  - mc-fel 2026-12-02 s1
+created: 2026-12-02
+updated: 2026-12-02
+---
+## Problem
+Claims go unchecked.
+
+## Change
+Verify sources.
+
+## Check
+Fewer wrong claims.
+
+=== built in a worktree, landed in the checkout ===
+---
+status: built
+target: skill
+name: work-report
+change: revise
+upstream: "false"
+project: github.com/o/r
+seen:
+  - mc-fel 2026-12-02 s1
+created: 2026-12-02
+updated: 2026-12-02
+build:
+  kind: worktree
+  folder: /dreams/builds/20261211-1200 work-report
+  checkout: /dreams/builds/20261211-1200 work-report/checkout
+  repo: /home/u/dotfiles
+  branch: dream/work-report
+  base: abc1234
+  check: passed
+  landed: "false"
+  applied: "true"
+  date: 2026-12-11
+---
+## Problem
+Claims go unchecked.
+
+## Change
+Verify sources.
+
+## Check
+Fewer wrong claims.
+
+=== done from a copy ===
+---
+status: done
+target: agents-rule
+name: Rule 1
+change: revise
+upstream: "false"
+seen:
+  - mc-fel 2026-12-02 s1
+created: 2026-12-02
+updated: 2026-12-02
+reason: Applied the rule.
+build:
+  kind: copy
+  folder: /dreams/builds/20261211-1300-agents
+  checkout: /dreams/builds/20261211-1300-agents/checkout
+  target: /home/u/.pi/agent/AGENTS.md
+  check: none
+  landed: "true"
+  date: 2026-12-11
+---
+## Problem
+Claims go unchecked.
+
+## Change
+Verify sources.
+
+## Check
+Fewer wrong claims.
+
+=== dropped ===
+---
+status: dropped
+target: skill
+name: work-report
+change: revise
+upstream: "true"
+project: github.com/o/r
+seen:
+  - mc-fel 2026-12-02 s1
+created: 2026-12-02
+updated: 2026-12-02
+reason: Upstream fixed it.
+---
+## Problem
+Claims go unchecked.
+
+## Change
+Verify sources.
+
+## Check
+Fewer wrong claims.
+

@@ -1,0 +1,14 @@
+---
+kind: project
+project:
+  - github.com/clickhouse/clickhouse
+  - github.com/acme/internal
+when: touching RWLock code
+status: active
+seen:
+  - mc-fel 2026-12-02 s1
+  - air 2026-12-03 s2
+updated: 2026-12-11
+owner: felix
+---
+Look for the structure first.
