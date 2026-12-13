@@ -10,7 +10,8 @@ import { type BuildResult, type BuildRun, reviseBuild, startBuild } from "./buil
 import { freeBranch, useCheckout } from "./checkout.ts";
 import { type DreamConfig, isPackageSource, isThinkingLevel } from "./config.ts";
 import { ideaTitle } from "./idea-file.ts";
-import { type IdeaEntry, type IdeaStore, listIdeas, openIdea, relatedIdeas } from "./ideas.ts";
+import { type IdeaEntry, type IdeaStore, listIdeas, relatedIdeas } from "./idea-store.ts";
+import { openIdea } from "./ideas.ts";
 import { localDate } from "./text.ts";
 import { acquireBuildLock, handOver } from "./lock.ts";
 import { type Memories, memoriesOf } from "./memory.ts";

@@ -6,7 +6,7 @@ import { createDreamExtension } from "../src/extension.ts";
 import { type Candidate, parseCandidate, serializeCandidate } from "../src/candidate.ts";
 import { type Idea, type IdeaBuild, parseIdeaFile, serializeIdeaFile } from "../src/idea-file.ts";
 import { prepareCopy } from "../src/copy.ts";
-import { markBuilt, markBuildFailed } from "../src/ideas.ts";
+import { markBuilt, markBuildFailed } from "../src/idea-store.ts";
 import { localPackageRoots, toolingInventory } from "../src/tooling.ts";
 import { choose, type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 

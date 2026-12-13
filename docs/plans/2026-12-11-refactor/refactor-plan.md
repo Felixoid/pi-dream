@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 4 done (326 tests), and the tidy trial (see
+Phases 0 to 4 and 7 done (326 tests), and the tidy trial (see
 [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
@@ -90,7 +90,7 @@ Tests mirror the folders.
 | 3 | Split `format.ts` | done |
 | | Stop: `/dream tidy` on the real memory, review its proposals | done |
 | 4 | Split `dream.ts` | done |
-| 7 | Split `ideas.ts` | |
+| 7 | Split `ideas.ts` | done |
 | 8 | One settings schema | |
 | 9 | Prompts in their own files | |
 | 10 | Folders | |
@@ -169,6 +169,11 @@ handlers for a note, an idea and an idea file.
 ### 7. Split `ideas.ts`
 
 Into the store and the screens; build reports move to `build/`.
+
+As built: `src/idea-store.ts` (entries, listing, rewrites, closes, build marks, `ideaRel`,
+`finishIdea`), `src/ideas.ts` (the `/dream-ideas` screens only) and `src/build-report.ts`
+(`landedWords`, `buildReport`, `cleanupCommands`); `landCopy` moved into `build-review.ts`, its only
+user. `recordIdea` writes an idea and logs its outcome, in place of seven copies of that pair.
 
 ### 8. One settings schema
 

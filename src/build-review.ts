@@ -1,14 +1,14 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { removeBuild } from "./build-folders.ts";
-import { writeChangeDiff } from "./copy.ts";
+import { applyCopy, restoreCopy, writeChangeDiff } from "./copy.ts";
 import { type IdeaBuild, type IdeaFile, ideaTitle } from "./idea-file.ts";
-import { buildReport, CHANGED_ELSEWHERE, cleanupCommands, closeIdea, discardBuild, type IdeaEntry, type IdeaStore, landCopy, rewriteIdea } from "./ideas.ts";
-import { rootOf } from "./memory.ts";
+import { buildReport, cleanupCommands } from "./build-report.ts";
+import { closeIdea, discardBuild, type IdeaEntry, type IdeaStore, recordIdea, unchanged } from "./idea-store.ts";
+import { CHANGED_ELSEWHERE } from "./ideas.ts";
 import { LandConflict, type LandResult, landWorktree, landWorktreeWithMarkers, worktreeDiff } from "./land.ts";
-import { appendOutcome } from "./outcomes.ts";
 
 const SHOW_DIFF = "Show the diff";
 const LAND = "Land it in my checkout (uncommitted, you commit)";
@@ -61,8 +61,34 @@ async function showDiff(ctx: ExtensionContext, entry: IdeaEntry, build: IdeaBuil
 /** Records a worktree change landed in the user's checkout; the rewritten entry, or undefined when the idea changed meanwhile. */
 async function markApplied(store: IdeaStore, entry: IdeaEntry, build: IdeaBuild): Promise<IdeaEntry | undefined> {
 	const file: IdeaFile = { ...entry.file, updated: store.today, build: { ...build, applied: true } };
-	const rewritten = await rewriteIdea(store, entry, file);
-	if (rewritten) await appendOutcome(rootOf(store.memories, entry.rel), store.host, { date: store.today, source: "build", outcome: "applied", kind: "idea", action: "idea", subject: basename(entry.rel, ".md") });
+	return recordIdea(store, entry, file, { source: "build", outcome: "applied" });
+}
+
+/** Applies a copy build to the live files, or restores them; the idea records it. The rewritten entry, or undefined after telling the user why not. */
+async function landCopy(ctx: ExtensionContext, store: IdeaStore, entry: IdeaEntry, build: IdeaBuild, outcome: "applied" | "restored"): Promise<IdeaEntry | undefined> {
+	if (!build.target) {
+		ctx.ui.notify(`pi-dream: ${entry.rel} does not say where the live files are.`, "error");
+		return undefined;
+	}
+	if (!(await unchanged(store, entry))) {
+		ctx.ui.notify(CHANGED_ELSEWHERE(entry.rel), "warning");
+		return undefined;
+	}
+	let paths: string[];
+	try {
+		paths = outcome === "applied" ? await applyCopy(build.target, build.folder) : await restoreCopy(build.target, build.folder);
+	} catch (error) {
+		ctx.ui.notify(`pi-dream: ${outcome === "applied" ? "Apply" : "Restore"} stopped: ${(error as Error).message}`, "error");
+		return undefined;
+	}
+	const file: IdeaFile = { ...entry.file, updated: store.today, build: { ...build, landed: outcome === "applied" } };
+	const rewritten = await recordIdea(store, entry, file, { source: "build", outcome });
+	if (!rewritten) {
+		ctx.ui.notify(`pi-dream: the live files were ${outcome}, but ${entry.rel} changed meanwhile and does not record it.`, "warning");
+		return undefined;
+	}
+	const files = paths.length === 1 ? "1 file" : `${paths.length} files`;
+	ctx.ui.notify(`pi-dream: ${outcome} ${files} in ${build.target}${paths.length > 0 ? `: ${paths.join(", ")}` : ""}.`);
 	return rewritten;
 }
 

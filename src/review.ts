@@ -6,7 +6,7 @@ import { type Candidate, formatEvidence, parseCandidate, seenLine, serializeReje
 import { type Idea, type IdeaFile, ideaTitle, parseIdeaFile, serializeIdeaFile } from "./idea-file.ts";
 import { mergeSeen, type Note, parseNote, serializeNote } from "./note.ts";
 import { stripDatePrefix } from "./text.ts";
-import { closeIdea, type IdeaEntry, type IdeaStore, rewriteIdea } from "./ideas.ts";
+import { closeIdea, type IdeaEntry, type IdeaStore, rewriteIdea } from "./idea-store.ts";
 import { inMemory, inOwnMemory, isPrivatePath, type Memories, memoryFile, notePathBeside, pathKind, privacyOrder, rootOf, validNotePath } from "./memory.ts";
 import { appendOutcome, candidateKind, ideaEdits, noteEdits, type OutcomeResult, REJECT_REASONS } from "./outcomes.ts";
 

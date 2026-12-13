@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseCandidate, serializeCandidate, serializeRejected } from "../src/candidate.ts";
 import { type Idea, type IdeaFile, serializeIdeaFile } from "../src/idea-file.ts";
 import { parseNote, serializeNote } from "../src/note.ts";
-import { buildReport, cleanupCommands } from "../src/ideas.ts";
+import { buildReport, cleanupCommands } from "../src/build-report.ts";
 import { type NoteFile, renderMemory } from "../src/loader.ts";
 import type { OutcomeEvent } from "../src/outcomes.ts";
 import { renderOutcomes } from "../src/outcomes.ts";

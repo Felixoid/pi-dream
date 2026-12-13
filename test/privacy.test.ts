@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlink
 import { dirname, join } from "node:path";
 import { ensureLayout, loadConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
-import { ideaRel } from "../src/ideas.ts";
+import { ideaRel } from "../src/idea-store.ts";
 import { serializeCandidate } from "../src/candidate.ts";
 import { sha256 } from "../src/files.ts";
 import { inMemory, memoriesOf, memoryFile, notePathBeside, pathKind, privacyOrder, rootFor, rootOf, validBasisPath, validIdeaPath, validNotePath } from "../src/memory.ts";

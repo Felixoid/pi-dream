@@ -9,7 +9,7 @@ import { type BuildProgress, type BuildRequest, type BuildResult, commitMessage,
 import type { Installers } from "../src/builder-extensions.ts";
 import { type BuilderConfig, loadConfig } from "../src/config.ts";
 import { type Idea, parseIdeaFile, serializeIdeaFile } from "../src/idea-file.ts";
-import { listIdeas } from "../src/ideas.ts";
+import { listIdeas } from "../src/idea-store.ts";
 import type { BuildTarget } from "../src/targets.ts";
 import { GIT_ENV, gitRepo, type Round, tempRoot, writeFakeBuilder } from "./helpers.ts";
 
