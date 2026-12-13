@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { digestTask, tidyTask, workerTask } from "./prompt.ts";
+import { digestTask } from "./prompt-digest.ts";
+import { workerTask } from "./prompt-synthesis.ts";
+import { tidyTask } from "./prompt-tidy.ts";
 import type { DreamPlan } from "./run-folder.ts";
 import { spawnPi, type Worker, type WorkerOptions, type WorkerResult } from "./worker.ts";
 

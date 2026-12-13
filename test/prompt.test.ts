@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { builderPrompt, builderRetryTask, digestPrompt, tidyPrompt, workerPrompt } from "../src/prompt.ts";
+import { builderPrompt, builderRetryTask } from "../src/prompt-builder.ts";
+import { digestPrompt } from "../src/prompt-digest.ts";
+import { workerPrompt } from "../src/prompt-synthesis.ts";
+import { tidyPrompt } from "../src/prompt-tidy.ts";
 
 test("the worker prompt keeps its safety and quality rules", () => {
 	const prompt = workerPrompt({ runDir: "/run", outDir: "/run/out", host: "mc-fel", today: "2026-12-04", verbatimWords: 12, transcripts: [], context: [{ file: "context/AGENTS.md", about: "the user's standing rules, loaded in every session" }] });

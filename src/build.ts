@@ -13,7 +13,7 @@ import { landedWords } from "./build-report.ts";
 import { type IdeaEntry, markBuildFailed, markBuilt, markRevised } from "./idea-store.ts";
 import { memoriesOf } from "./memory.ts";
 import { git, gitMessage, runGit } from "./git.ts";
-import { builderPrompt, builderRetryTask, builderReviseTask, builderTask, type InlinedFile } from "./prompt.ts";
+import { builderPrompt, builderRetryTask, builderReviseTask, builderTask, type InlinedFile } from "./prompt-builder.ts";
 import type { BuildTarget } from "./targets.ts";
 import { type PiEvent, spawnPi, type Worker } from "./worker.ts";
 

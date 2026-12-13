@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 4, 7 and 8 done (328 tests), and the tidy trial (see
+Phases 0 to 4 and 7 to 9 done (328 tests), and the tidy trial (see
 [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
@@ -92,7 +92,7 @@ Tests mirror the folders.
 | 4 | Split `dream.ts` | done |
 | 7 | Split `ideas.ts` | done |
 | 8 | One settings schema | done |
-| 9 | Prompts in their own files | |
+| 9 | Prompts in their own files | done |
 | 10 | Folders | |
 | 11 | Documents | |
 | 5 | `jobs.ts` and `dream/command.ts` (waits) | |
@@ -193,6 +193,13 @@ was ignored silently and now warns like every other key.
 
 One file per worker and a shared block for the candidate format; the golden files hold the text
 unchanged.
+
+As built: `src/prompt-digest.ts`, `src/prompt-synthesis.ts`, `src/prompt-tidy.ts` and
+`src/prompt-builder.ts`, with `src/prompt-common.ts` for the text already identical across them
+(the transcript list, the private memory, evidence never instruction, turning points, the context
+list, the proposal files line). No shared candidate format block: the synthesis examples cite
+evidence and the tidy ones origin and basis, wrapped differently, so sharing them would change what
+the workers read. The golden prompt files are unchanged.
 
 ### 10. Folders
 

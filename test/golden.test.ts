@@ -7,18 +7,10 @@ import { buildReport, cleanupCommands } from "../src/build-report.ts";
 import { type NoteFile, renderMemory } from "../src/loader.ts";
 import type { OutcomeEvent } from "../src/outcomes.ts";
 import { renderOutcomes } from "../src/outcomes.ts";
-import {
-	builderPrompt,
-	builderRetryTask,
-	builderReviseTask,
-	builderTask,
-	digestPrompt,
-	digestTask,
-	tidyPrompt,
-	tidyTask,
-	workerPrompt,
-	workerTask,
-} from "../src/prompt.ts";
+import { builderPrompt, builderRetryTask, builderReviseTask, builderTask } from "../src/prompt-builder.ts";
+import { digestPrompt, digestTask } from "../src/prompt-digest.ts";
+import { workerPrompt, workerTask } from "../src/prompt-synthesis.ts";
+import { tidyPrompt, tidyTask } from "../src/prompt-tidy.ts";
 import { toolingInventory } from "../src/tooling.ts";
 import { assertGolden, sections } from "./golden.ts";
 
