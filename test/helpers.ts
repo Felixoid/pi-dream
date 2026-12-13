@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getKeybindings } from "@earendil-works/pi-tui";
-import type { FuzzyPicker } from "../src/pick.ts";
+import type { FuzzyPicker } from "../src/ui/pick.ts";
 
 /** Keys as the terminal sends them. */
 export const KEY = { enter: "\r", escape: "\x1b", up: "\x1b[A", down: "\x1b[B", pageUp: "\x1b[5~", pageDown: "\x1b[6~" };

@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 4 and 7 to 9 done (328 tests), and the tidy trial (see
+Phases 0 to 4 and 7 to 10 done (328 tests), and the tidy trial (see
 [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
@@ -93,7 +93,7 @@ Tests mirror the folders.
 | 7 | Split `ideas.ts` | done |
 | 8 | One settings schema | done |
 | 9 | Prompts in their own files | done |
-| 10 | Folders | |
+| 10 | Folders | done |
 | 11 | Documents | |
 | 5 | `jobs.ts` and `dream/command.ts` (waits) | |
 | 6 | Split `review.ts` (waits) | |
@@ -205,6 +205,30 @@ the workers read. The golden prompt files are unchanged.
 
 A pure move with no content changes, so git sees each file as a full rename. Plain `mv`; the user
 stages and commits.
+
+As built: a script moved 82 files and rewrote their relative imports, so each file changes only in
+its import lines and git sees a rename, not a full one. One more content fix: `OWN_ROOT` in
+`core/discover.ts` takes three `dirname`s now; the discovery test that expects pi-dream's own
+`index.ts` left out pins it. The layout:
+
+```text
+src/extension.ts
+src/core/     candidate config discover files frontmatter git idea-file loader lock memory note
+              outcomes paths privacy project settings-schema text tooling worker worker-models
+src/dream/    coverage filing guard run-folder sessions transcripts verbatim workers
+src/dream/prompts/  common digest synthesis tidy
+src/review/   command
+src/ideas/    command store
+src/build/    check checkout command copy extensions folders guard land progress prompt report
+              review run targets
+src/ui/       completions migrate pick settings
+```
+
+Where it differs from the target above: `loader` (the memory a session loads) went to `core/`, not
+`dream/`; `worker` and `worker-models` serve dream and build, so they are in `core/`; `migrate` (the
+private memory move, a menu) is in `ui/`. Tests mirror the folders; the ones that span several
+(`feature.e2e`, `golden`, `package`, `privacy`, `prompt`) stay in `test/`, and `core/format.test.ts`
+keeps covering note, candidate and idea file formats together rather than being split.
 
 ### 11. Documents
 

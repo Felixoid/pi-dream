@@ -1,17 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseCandidate, serializeCandidate, serializeRejected } from "../src/candidate.ts";
-import { type Idea, type IdeaFile, serializeIdeaFile } from "../src/idea-file.ts";
-import { parseNote, serializeNote } from "../src/note.ts";
-import { buildReport, cleanupCommands } from "../src/build-report.ts";
-import { type NoteFile, renderMemory } from "../src/loader.ts";
-import type { OutcomeEvent } from "../src/outcomes.ts";
-import { renderOutcomes } from "../src/outcomes.ts";
-import { builderPrompt, builderRetryTask, builderReviseTask, builderTask } from "../src/prompt-builder.ts";
-import { digestPrompt, digestTask } from "../src/prompt-digest.ts";
-import { workerPrompt, workerTask } from "../src/prompt-synthesis.ts";
-import { tidyPrompt, tidyTask } from "../src/prompt-tidy.ts";
-import { toolingInventory } from "../src/tooling.ts";
+import { parseCandidate, serializeCandidate, serializeRejected } from "../src/core/candidate.ts";
+import { type Idea, type IdeaFile, serializeIdeaFile } from "../src/core/idea-file.ts";
+import { parseNote, serializeNote } from "../src/core/note.ts";
+import { buildReport, cleanupCommands } from "../src/build/report.ts";
+import { type NoteFile, renderMemory } from "../src/core/loader.ts";
+import type { OutcomeEvent } from "../src/core/outcomes.ts";
+import { renderOutcomes } from "../src/core/outcomes.ts";
+import { builderPrompt, builderRetryTask, builderReviseTask, builderTask } from "../src/build/prompt.ts";
+import { digestPrompt, digestTask } from "../src/dream/prompts/digest.ts";
+import { workerPrompt, workerTask } from "../src/dream/prompts/synthesis.ts";
+import { tidyPrompt, tidyTask } from "../src/dream/prompts/tidy.ts";
+import { toolingInventory } from "../src/core/tooling.ts";
 import { assertGolden, sections } from "./golden.ts";
 
 const TRANSCRIPTS = [

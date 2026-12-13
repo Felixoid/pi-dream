@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ensureLayout, loadConfig } from "../src/config.ts";
+import { ensureLayout, loadConfig } from "../src/core/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
-import { ideaRel } from "../src/idea-store.ts";
-import { serializeCandidate } from "../src/candidate.ts";
-import { sha256 } from "../src/files.ts";
-import { inMemory, memoriesOf, memoryFile, notePathBeside, pathKind, privacyOrder, rootFor, rootOf, validBasisPath, validIdeaPath, validNotePath } from "../src/memory.ts";
-import { sessionPrivacy } from "../src/privacy.ts";
+import { ideaRel } from "../src/ideas/store.ts";
+import { serializeCandidate } from "../src/core/candidate.ts";
+import { sha256 } from "../src/core/files.ts";
+import { inMemory, memoriesOf, memoryFile, notePathBeside, pathKind, privacyOrder, rootFor, rootOf, validBasisPath, validIdeaPath, validNotePath } from "../src/core/memory.ts";
+import { sessionPrivacy } from "../src/core/privacy.ts";
 import { type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
 test("a session is private inside a private path unless a public path at least as specific holds it", () => {
