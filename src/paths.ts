@@ -3,6 +3,13 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
+/** `~` and `~/…` under `home`; any other path resolved from the working directory. */
+export function expandHome(path: string, home: string): string {
+	if (path === "~") return home;
+	if (path.startsWith("~/")) return join(home, path.slice(2));
+	return resolve(path);
+}
+
 export function isInside(root: string, path: string): boolean {
 	const rel = relative(resolve(root), resolve(path));
 	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));

@@ -1,56 +1,22 @@
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir, hostname as osHostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { isInside, realPath } from "./paths.ts";
-
-export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
-export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
-
-export const NUMERIC_DEFAULTS = {
-	budgetBytes: 16 * 1024,
-	toolResultCap: 2 * 1024,
-	maxSessionsPerDream: 20,
-	maxDreamBytes: 1.5 * 1024 * 1024,
-	workerTimeoutMinutes: 30,
-	maxCandidatesPerDream: 20,
-	keepRuns: 10,
-	/** Transcript bytes per digest worker; about a quarter of that in tokens. */
-	digestBatchBytes: 400_000,
-	digestConcurrency: 3,
-	/** A session changed more recently is still in use; dreaming it now would redo it once it grows. */
-	minIdleMinutes: 120,
-};
-export type NumericKey = keyof typeof NUMERIC_DEFAULTS;
-export const NUMERIC_KEYS = Object.keys(NUMERIC_DEFAULTS) as NumericKey[];
-export const DEFAULT_SKIP_PREFIXES = ["agent_team "];
-const KNOWN_KEYS = new Set<string>(["host", "sessionsDir", "skipSessionNamePrefixes", "model", "thinking", "workerExtensions", "builder", "privatePaths", "publicPaths", "privateMemory", ...NUMERIC_KEYS]);
-
-export const BUILDER_GIT = ["read", "full"] as const;
-export const BUILDER_FINISH = ["leave", "commit"] as const;
-
-/** The `builder` section: how `/dream-build` runs its worker. */
-export interface BuilderConfig {
-	/** Unset means the session's model, not the dream's, which may be a cheaper one. */
-	model?: string;
-	thinking?: ThinkingLevel;
-	/** Package sources, paths or `builtin:<name>`; resolved when a build starts. The builder gets every tool they register. */
-	extensions: string[];
-	/** The user's own style or rules for the builder, instead of their AGENTS.md. */
-	contextFiles: string[];
-	bash: boolean;
-	git: (typeof BUILDER_GIT)[number];
-	gh: boolean;
-	finish: (typeof BUILDER_FINISH)[number];
-	/** A repository root or target folder to the command that checks a build there. */
-	checks: Record<string, string>;
-	timeoutMinutes: number;
-	/** Build folders kept; older ones go, except those whose idea is still built. */
-	keepBuilds: number;
-}
-
-export const BUILDER_DEFAULTS = { bash: true, git: "read", gh: false, finish: "leave", timeoutMinutes: 30, keepBuilds: 20 } as const;
+import { expandHome, isInside, realPath } from "./paths.ts";
+import {
+	BUILDER_DEFAULTS,
+	BUILDER_SETTINGS,
+	type BuilderConfig,
+	DEFAULT_SKIP_PREFIXES,
+	NUMERIC_DEFAULTS,
+	NUMERIC_KEYS,
+	type NumericKey,
+	readSettings,
+	shortHost,
+	type ThinkingLevel,
+	topSettings,
+} from "./settings-schema.ts";
 
 export interface DreamConfig extends Record<NumericKey, number> {
 	/** Home folder; dot folders in it count as projects outside Git. */
@@ -87,29 +53,11 @@ export interface Environment {
 	env?: Record<string, string | undefined>;
 }
 
-export function expandHome(path: string, home: string): string {
-	if (path === "~") return home;
-	if (path.startsWith("~/")) return join(home, path.slice(2));
-	return resolve(path);
-}
-
-export function shortHost(name: string): string {
-	return (name.split(".")[0] ?? name).replace(/[^A-Za-z0-9_-]/g, "-") || "host";
-}
-
 /** The user's standing rules in pi's agent dir, in the order pi looks for them. */
 const RULES_FILES = ["AGENTS.md", "CLAUDE.md"];
 
 export function rulesFile(agentDir: string): string | undefined {
 	return RULES_FILES.map((name) => join(agentDir, name)).find((path) => existsSync(path));
-}
-
-export function isThinkingLevel(value: unknown): value is ThinkingLevel {
-	return THINKING_LEVELS.includes(value as ThinkingLevel);
-}
-
-export function isModelRef(value: unknown): value is string {
-	return typeof value === "string" && /^[^\s/]+\/\S+$/.test(value);
 }
 
 export interface Dirs {
@@ -170,93 +118,15 @@ export function readConfigFile(file: string, warnings: string[]): Record<string,
 	return {};
 }
 
-const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((v) => typeof v === "string");
-
-/** A pi package source, as `pi install` takes it, rather than a path. */
-export function isPackageSource(entry: string): boolean {
-	return /^(npm|git|github|http|https|ssh):/.test(entry);
-}
-
-/** A package source or `builtin:` entry stays as written; a path gets `~` expanded. */
-function expandExtension(entry: string, home: string): string {
-	return isPackageSource(entry) || entry.startsWith("builtin:") ? entry : expandHome(entry, home);
-}
-
-const oneOf =
-	<T extends string>(values: readonly T[]) =>
-	(value: unknown): T | undefined =>
-		values.includes(value as T) ? (value as T) : undefined;
-
-const isFolderCommands = (value: unknown): value is Record<string, string> =>
-	!!value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every((command) => typeof command === "string" && command.trim() !== "");
-
-const positiveInteger = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined);
-
-interface BuilderField<K extends keyof BuilderConfig> {
-	expected: string;
-	/** The value as stored, or undefined when it is wrong. */
-	parse: (value: unknown, home: string) => BuilderConfig[K] | undefined;
-}
-
-/** What each builder key accepts, and how it is stored. */
-const BUILDER_FIELDS: { [K in keyof BuilderConfig]-?: BuilderField<K> } = {
-	model: { expected: "provider/model", parse: (v) => (isModelRef(v) ? v : undefined) },
-	thinking: { expected: `one of ${THINKING_LEVELS.join(", ")}`, parse: oneOf(THINKING_LEVELS) },
-	extensions: { expected: "a list of package sources or paths", parse: (v, home) => (isStringList(v) ? v.map((e) => expandExtension(e, home)) : undefined) },
-	contextFiles: { expected: "a list of paths", parse: (v, home) => (isStringList(v) ? v.map((p) => expandHome(p, home)) : undefined) },
-	bash: { expected: "true or false", parse: (v) => (typeof v === "boolean" ? v : undefined) },
-	git: { expected: BUILDER_GIT.join(" or "), parse: oneOf(BUILDER_GIT) },
-	gh: { expected: "true or false", parse: (v) => (typeof v === "boolean" ? v : undefined) },
-	finish: { expected: BUILDER_FINISH.join(" or "), parse: oneOf(BUILDER_FINISH) },
-	checks: {
-		expected: "an object of folder to command",
-		parse: (v, home) => (isFolderCommands(v) ? Object.fromEntries(Object.entries(v).map(([root, command]) => [expandHome(root, home), command])) : undefined),
-	},
-	timeoutMinutes: { expected: "a positive integer", parse: positiveInteger },
-	keepBuilds: { expected: "a positive integer", parse: positiveInteger },
-};
-
-/** The `builder` section; each bad value warns and keeps its default. */
-export function parseBuilder(raw: unknown, file: string, home: string, warnings: string[]): BuilderConfig {
+/** The builder section: its defaults, with what settings.json sets; a section that is not an object warns and keeps them all. */
+function builderOf(raw: unknown, file: string, home: string, warnings: string[]): BuilderConfig {
 	const builder: BuilderConfig = { ...BUILDER_DEFAULTS, extensions: [], contextFiles: [], checks: {} };
 	if (raw === undefined) return builder;
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
 		warnings.push(`${file}: builder must be an object, using the defaults`);
 		return builder;
 	}
-	for (const [key, value] of Object.entries(raw)) {
-		if (!isBuilderKey(key)) warnings.push(`${file}: unknown key builder.${key} is ignored`);
-		else if (!setBuilderField(builder, key, value, home)) warnings.push(`${file}: builder.${key} must be ${BUILDER_FIELDS[key].expected}, using the default`);
-	}
-	return builder;
-}
-
-function isBuilderKey(key: string): key is keyof BuilderConfig {
-	return Object.hasOwn(BUILDER_FIELDS, key);
-}
-
-/** Stores the parsed value; false when it is wrong. */
-function setBuilderField(builder: BuilderConfig, key: keyof BuilderConfig, value: unknown, home: string): boolean {
-	const parsed = BUILDER_FIELDS[key].parse(value, home);
-	if (parsed === undefined) return false;
-	// The table's type ties each parser's result to its key's type; TypeScript cannot follow that through a union of keys.
-	(builder as Record<keyof BuilderConfig, unknown>)[key] = parsed;
-	return true;
-}
-
-/** PI_DREAM_PRIVATE_MEMORY, else `privateMemory` from the settings, else `<dream dir>/private-memory`. */
-function privateMemoryRoot(env: Record<string, string | undefined>, configured: unknown, dirs: Dirs): string {
-	if (env.PI_DREAM_PRIVATE_MEMORY) return expandHome(env.PI_DREAM_PRIVATE_MEMORY, dirs.home);
-	if (typeof configured === "string" && configured.trim()) return expandHome(configured.trim(), dirs.home);
-	return join(dirs.dreamDir, "private-memory");
-}
-
-/** A list of folders, `~` expanded; anything else warns and gives none. */
-function pathList(value: unknown, key: string, file: string, home: string, warnings: string[]): string[] {
-	if (value === undefined) return [];
-	if (Array.isArray(value) && value.every((v) => typeof v === "string" && v.trim() !== "")) return value.map((p) => expandHome(p.trim(), home));
-	warnings.push(`${file}: ${key} must be a list of folders, using none`);
-	return [];
+	return { ...builder, ...readSettings(BUILDER_SETTINGS, raw as Record<string, unknown>, { file, prefix: "builder.", home }, warnings) };
 }
 
 export function loadConfig(environment: Environment = {}): { config: DreamConfig; warnings: string[] } {
@@ -264,51 +134,31 @@ export function loadConfig(environment: Environment = {}): { config: DreamConfig
 	const env = environment.env ?? process.env;
 	const warnings: string[] = [];
 	const file = dirs.settingsFile;
-	const raw = readConfigFile(file, warnings);
-	const configuredSessions = typeof raw.sessionsDir === "string" ? expandHome(raw.sessionsDir, dirs.home) : undefined;
+	const { builder, ...raw } = readConfigFile(file, warnings);
+	const settings = readSettings(topSettings(environment.hostname ?? osHostname()), raw, { file, prefix: "", home: dirs.home }, warnings);
+	const fromEnv = (name: string) => (env[name] ? expandHome(env[name], dirs.home) : undefined);
 	const config: DreamConfig = {
+		...NUMERIC_DEFAULTS,
 		home: dirs.home,
 		agentDir: dirs.agentDir,
 		dreamDir: dirs.dreamDir,
 		memoryRoot: dirs.memoryRoot,
 		memoryRootIsDefault: dirs.memoryRoot === dirs.defaultMemory,
-		privateMemoryRoot: privateMemoryRoot(env, raw.privateMemory, dirs),
-		privatePaths: pathList(raw.privatePaths, "privatePaths", file, dirs.home, warnings),
-		publicPaths: pathList(raw.publicPaths, "publicPaths", file, dirs.home, warnings),
-		host: shortHost(typeof raw.host === "string" ? raw.host : (environment.hostname ?? osHostname())),
-		sessionsDir: env.PI_CODING_AGENT_SESSION_DIR ? expandHome(env.PI_CODING_AGENT_SESSION_DIR, dirs.home) : (configuredSessions ?? join(dirs.agentDir, "sessions")),
-		skipSessionNamePrefixes: [...DEFAULT_SKIP_PREFIXES],
-		workerExtensions: [],
-		builder: parseBuilder(raw.builder, file, dirs.home, warnings),
-		...NUMERIC_DEFAULTS,
+		privateMemoryRoot: fromEnv("PI_DREAM_PRIVATE_MEMORY") ?? settings.privateMemory ?? join(dirs.dreamDir, "private-memory"),
+		privatePaths: settings.privatePaths ?? [],
+		publicPaths: settings.publicPaths ?? [],
+		host: settings.host ?? shortHost(environment.hostname ?? osHostname()),
+		sessionsDir: fromEnv("PI_CODING_AGENT_SESSION_DIR") ?? settings.sessionsDir ?? join(dirs.agentDir, "sessions"),
+		skipSessionNamePrefixes: settings.skipSessionNamePrefixes ?? [...DEFAULT_SKIP_PREFIXES],
+		workerExtensions: settings.workerExtensions ?? [],
+		builder: builderOf(builder, file, dirs.home, warnings),
 	};
-	if (raw.workerExtensions !== undefined) {
-		const value = raw.workerExtensions;
-		if (Array.isArray(value) && value.every((v) => typeof v === "string")) config.workerExtensions = value.map((p) => expandHome(p, dirs.home));
-		else warnings.push(`${file}: workerExtensions must be a list of paths, using none`);
-	}
-	if (raw.skipSessionNamePrefixes !== undefined) {
-		const value = raw.skipSessionNamePrefixes;
-		if (Array.isArray(value) && value.every((v) => typeof v === "string")) config.skipSessionNamePrefixes = value;
-		else warnings.push(`${file}: skipSessionNamePrefixes must be a list of strings, using the default`);
-	}
-	if (raw.model !== undefined) {
-		if (isModelRef(raw.model)) config.model = raw.model;
-		else warnings.push(`${file}: model must look like provider/model, using the session model`);
-	}
-	if (raw.thinking !== undefined) {
-		if (isThinkingLevel(raw.thinking)) config.thinking = raw.thinking;
-		else warnings.push(`${file}: thinking must be one of ${THINKING_LEVELS.join(", ")}, using pi's default`);
-	}
-	for (const key of Object.keys(raw)) {
-		if (!KNOWN_KEYS.has(key)) warnings.push(`${file}: unknown key ${key} is ignored`);
-	}
 	for (const key of NUMERIC_KEYS) {
-		const value = raw[key];
-		if (value === undefined) continue;
-		if (typeof value === "number" && Number.isInteger(value) && value > 0) config[key] = value;
-		else warnings.push(`${file}: ${key} must be a positive integer, using ${config[key]}`);
+		const value = settings[key];
+		if (value !== undefined) config[key] = value;
 	}
+	if (settings.model) config.model = settings.model;
+	if (settings.thinking) config.thinking = settings.thinking;
 	return { config, warnings };
 }
 

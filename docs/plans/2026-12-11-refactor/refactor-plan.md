@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 4 and 7 done (326 tests), and the tidy trial (see
+Phases 0 to 4, 7 and 8 done (328 tests), and the tidy trial (see
 [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
@@ -91,7 +91,7 @@ Tests mirror the folders.
 | | Stop: `/dream tidy` on the real memory, review its proposals | done |
 | 4 | Split `dream.ts` | done |
 | 7 | Split `ideas.ts` | done |
-| 8 | One settings schema | |
+| 8 | One settings schema | done |
 | 9 | Prompts in their own files | |
 | 10 | Folders | |
 | 11 | Documents | |
@@ -178,6 +178,16 @@ user. `recordIdea` writes an idea and logs its outcome, in place of seven copies
 ### 8. One settings schema
 
 Parsing in `config.ts` and the menu in `settings.ts` read one table.
+
+As built: `src/settings-schema.ts` holds the constants, the small parsers and two tables, the top
+level (`topSettings(hostname)`, a function because the `host` default is this host's name) and
+`BUILDER_SETTINGS`. Each entry says how its key parses, what a bad value warns, the menu kind, what
+the menu shows when it is unset, and which default saving drops. `readSettings` reads a section
+against its table; `config.ts` composes `DreamConfig` from it with the folders and environment
+overrides; `settings.ts` draws both menus and compacts from the tables. `expandHome` moved to
+`paths.ts`. A golden file pins the warnings and values for a good and a bad settings file, and the
+two menus. One change in behavior: a `host`, `sessionsDir` or `privateMemory` of the wrong type
+was ignored silently and now warns like every other key.
 
 ### 9. Prompts in their own files
 

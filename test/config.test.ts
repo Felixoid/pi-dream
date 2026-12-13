@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ensureLayout, loadConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
+import { assertGolden, sections } from "./golden.ts";
 import { fakeCtx, fakePi, tempRoot } from "./helpers.ts";
 
 const LAYOUT = ["notes/core", "notes/situational", "notes/project", "candidates/mc-fel", "rejected"];
@@ -228,4 +229,60 @@ test("a bad builder value warns and keeps its default; a bad section keeps them 
 	const list = loadWith({ builder: [] });
 	assert.deepEqual(list.config.builder, BUILDER_DEFAULT);
 	assert.deepEqual(list.warnings, [`${list.file}: builder must be an object, using the defaults`]);
+});
+
+/** Config fields that come from the environment, not from settings.json. */
+const FOLDERS = new Set(["home", "agentDir", "dreamDir", "memoryRoot", "memoryRootIsDefault"]);
+
+/** Object keys in sorted order, so the order the config is built in does not matter. */
+function sortedKeys(value: unknown): unknown {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+	return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sortedKeys(v)]));
+}
+
+/** The config's settings fields, with the test's home written as `~`. */
+function settingsOf(loaded: ReturnType<typeof loadWith>): string {
+	const fields = Object.fromEntries(Object.entries(loaded.config).filter(([key]) => !FOLDERS.has(key)));
+	return JSON.stringify(sortedKeys(fields), null, 2).replaceAll(loaded.home, "~");
+}
+
+test("golden: every settings key read from a good file and from a bad one, with the warnings", () => {
+	const good = loadWith({
+		host: "laptop.local",
+		sessionsDir: "~/sessions",
+		skipSessionNamePrefixes: ["subagent "],
+		model: "anthropic/claude-x",
+		thinking: "high",
+		workerExtensions: ["~/ext/provider.ts"],
+		privatePaths: ["~/work"],
+		publicPaths: [" ~/work/oss "],
+		privateMemory: " ~/own ",
+		budgetBytes: 4096,
+		maxSessionsPerDream: 5,
+		builder: { git: "full", checks: { "~/r": "make" } },
+	});
+	const bad = loadWith({
+		host: 7,
+		sessionsDir: 5,
+		skipSessionNamePrefixes: "subagent",
+		model: "no-slash",
+		thinking: "max",
+		workerExtensions: "~/ext.ts",
+		privatePaths: "~/work",
+		publicPaths: [""],
+		privateMemory: 3,
+		budgetBytes: -1,
+		maxSessionsPerDream: 1.5,
+		memoryRoot: "~/x",
+		builder: { git: "write", extra: 1 },
+	});
+	assertGolden(
+		"settings",
+		sections({
+			"good: warnings": good.warnings.map((w) => w.replace(good.file, "settings.json")).sort().join("\n"),
+			"good: settings": settingsOf(good),
+			"bad: warnings": bad.warnings.map((w) => w.replace(bad.file, "settings.json")).sort().join("\n"),
+			"bad: settings": settingsOf(bad),
+		}),
+	);
 });

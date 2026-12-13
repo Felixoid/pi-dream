@@ -1,36 +1,20 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
-import {
-	BUILDER_DEFAULTS,
-	BUILDER_FINISH,
-	BUILDER_GIT,
-	DEFAULT_SKIP_PREFIXES,
-	type Environment,
-	expandHome,
-	isModelRef,
-	isPackageSource,
-	loadConfig,
-	NUMERIC_DEFAULTS,
-	type NumericKey,
-	privateMemoryProblem,
-	readConfigFile,
-	resolveDirs,
-	shortHost,
-	THINKING_LEVELS,
-} from "./config.ts";
+import { type Environment, loadConfig, privateMemoryProblem, readConfigFile, resolveDirs } from "./config.ts";
 import type { ModelChoice } from "./completions.ts";
 import { writeAtomic } from "./files.ts";
 import { runMove } from "./migrate.ts";
+import { expandHome } from "./paths.ts";
 import { searchableSelect } from "./pick.ts";
+import { type AnySettingsTable, BUILDER_SETTINGS, isDefault, isModelRef, isPackageSource, type MenuKind, type Setting, THINKING_LEVELS, topSettings } from "./settings-schema.ts";
 import { tilde } from "./text.ts";
 import { UNAVAILABLE_HINT } from "./worker-models.ts";
 
-type Kind = "model" | "thinking" | "number" | "text" | "list" | "extensions" | "sources" | "choice" | "json" | "section";
-
 interface Field {
 	key: string;
-	kind: Kind;
+	/** A section opens its own menu. */
+	kind: MenuKind | "section";
 	/** What the setting means when it is not in settings.json. */
 	fallback: string;
 	/** For a choice: the values to pick from. */
@@ -44,38 +28,19 @@ const MOVE_PRIVATE = "Move private content to the private memory…";
 const CANCEL = "Cancel";
 const BACK = "Back";
 
-function fields(hostname: string | undefined): Field[] {
-	return [
-		{ key: "model", kind: "model", fallback: "the session's model" },
-		{ key: "thinking", kind: "thinking", fallback: "pi's default" },
-		{ key: "host", kind: "text", fallback: shortHost(hostname ?? osHostname()) },
-		...Object.entries(NUMERIC_DEFAULTS).map(([key, value]) => ({ key, kind: "number" as const, fallback: String(value) })),
-		{ key: "workerExtensions", kind: "extensions", fallback: "none" },
-		{ key: "skipSessionNamePrefixes", kind: "list", fallback: DEFAULT_SKIP_PREFIXES.map((p) => JSON.stringify(p)).join(", ") },
-		{ key: "sessionsDir", kind: "text", fallback: "pi's sessions folder" },
-		{ key: "privatePaths", kind: "list", fallback: "none; every session is shared" },
-		{ key: "publicPaths", kind: "list", fallback: "none" },
-		{ key: "privateMemory", kind: "text", fallback: "<dream dir>/private-memory" },
-		{ key: "builder", kind: "section", fallback: "defaults" },
-	];
+/** A settings table's entries, in its menu order. */
+function specsOf(table: AnySettingsTable): Array<[string, Setting<unknown>]> {
+	return Object.entries(table);
+}
+
+function fieldsOf(table: AnySettingsTable): Field[] {
+	return specsOf(table).map(([key, spec]) => ({ key, kind: spec.menu, fallback: spec.fallback, values: spec.values }));
 }
 
 /** Extensions pi ships, offered in the builder's picker. */
 const BUILTIN_EXTENSIONS = ["builtin:mcp", "builtin:codemode"];
 
-const BUILDER_FIELDS: Field[] = [
-	{ key: "model", kind: "model", fallback: "the session's model" },
-	{ key: "thinking", kind: "thinking", fallback: "pi's default" },
-	{ key: "extensions", kind: "sources", fallback: "none" },
-	{ key: "contextFiles", kind: "list", fallback: "none" },
-	{ key: "bash", kind: "choice", values: [true, false], fallback: String(BUILDER_DEFAULTS.bash) },
-	{ key: "git", kind: "choice", values: BUILDER_GIT, fallback: BUILDER_DEFAULTS.git },
-	{ key: "gh", kind: "choice", values: [false, true], fallback: String(BUILDER_DEFAULTS.gh) },
-	{ key: "finish", kind: "choice", values: BUILDER_FINISH, fallback: BUILDER_DEFAULTS.finish },
-	{ key: "checks", kind: "json", fallback: "none" },
-	{ key: "timeoutMinutes", kind: "number", fallback: String(BUILDER_DEFAULTS.timeoutMinutes) },
-	{ key: "keepBuilds", kind: "number", fallback: String(BUILDER_DEFAULTS.keepBuilds) },
-];
+const BUILDER_FIELDS = fieldsOf(BUILDER_SETTINGS);
 
 function show(value: unknown): string {
 	if (Array.isArray(value)) return value.map((v) => JSON.stringify(v)).join(", ");
@@ -210,28 +175,24 @@ async function editFolderCommands(ctx: ExtensionContext, field: Field, current: 
 	}
 }
 
-/** Drops builder values equal to their default; undefined when nothing is left. */
+/** Drops values that are unset or equal to their default, so settings.json keeps only what the user changed; unknown keys stay. */
+function compactSection(section: Record<string, unknown>, table: AnySettingsTable): Record<string, unknown> {
+	const specs = new Map(specsOf(table));
+	return Object.fromEntries(Object.entries(section).filter(([key, value]) => value !== undefined && !isDefault(specs.get(key), value)));
+}
+
+/** The builder section compacted; undefined when nothing is left. */
 function compactBuilder(section: unknown): Record<string, unknown> | undefined {
 	if (!section || typeof section !== "object") return undefined;
-	const defaults: Record<string, unknown> = BUILDER_DEFAULTS;
-	const out = Object.fromEntries(Object.entries(section).filter(([key, value]) => value !== undefined && value !== defaults[key]));
+	const out = compactSection(section as Record<string, unknown>, BUILDER_SETTINGS);
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** Drops values equal to their default, so settings.json keeps only what the user changed. */
-function compact(draft: Record<string, unknown>): Record<string, unknown> {
-	const out: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(draft)) {
-		if (value === undefined) continue;
-		if (key in NUMERIC_DEFAULTS && value === NUMERIC_DEFAULTS[key as NumericKey]) continue;
-		if (key === "skipSessionNamePrefixes" && JSON.stringify(value) === JSON.stringify(DEFAULT_SKIP_PREFIXES)) continue;
-		if (key === "builder") {
-			const builder = compactBuilder(value);
-			if (builder) out[key] = builder;
-			continue;
-		}
-		out[key] = value;
-	}
+function compact(draft: Record<string, unknown>, top: AnySettingsTable): Record<string, unknown> {
+	const out = compactSection(draft, top);
+	const builder = compactBuilder(out.builder);
+	if (builder) out.builder = builder;
+	else delete out.builder;
 	return out;
 }
 
@@ -307,7 +268,8 @@ export async function runSettings(ctx: ExtensionContext, environment: Environmen
 	const saved = readConfigFile(dirs.settingsFile, warnings);
 	const draft: Record<string, unknown> = { ...saved };
 	if (warnings.length > 0) ctx.ui.notify(["pi-dream:", ...warnings].join("\n"), "warning");
-	const all = fields(environment.hostname);
+	const top = topSettings(environment.hostname ?? osHostname());
+	const all: Field[] = [...fieldsOf(top), { key: "builder", kind: "section", fallback: "defaults" }];
 	const title = [
 		"pi-dream settings",
 		`Dream dir: ${dirs.dreamDir} (${dirs.dreamDirSource === "default" ? "default; set PI_DREAM_DIR to change it" : `from ${dirs.dreamDirSource}`})`,
@@ -335,7 +297,7 @@ export async function runSettings(ctx: ExtensionContext, environment: Environmen
 				ctx.ui.notify("pi-dream: builder.model must look like provider/model.", "error");
 				continue;
 			}
-			await writeAtomic(dirs.settingsFile, `${JSON.stringify(compact(draft), null, 2)}\n`);
+			await writeAtomic(dirs.settingsFile, `${JSON.stringify(compact(draft, top), null, 2)}\n`);
 			ctx.ui.notify(`pi-dream: saved ${dirs.settingsFile}; it applies to the next /dream.`);
 			return;
 		}

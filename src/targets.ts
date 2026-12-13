@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { expandHome, rulesFile } from "./config.ts";
+import { rulesFile } from "./config.ts";
 import type { Idea } from "./idea-file.ts";
-import { isInside, realPath } from "./paths.ts";
+import { expandHome, isInside, realPath } from "./paths.ts";
 import { git } from "./git.ts";
 import { isLocalSource, npmName, type ToolingCommand, type ToolingSource, type ToolingTool } from "./tooling.ts";
 

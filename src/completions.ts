@@ -1,4 +1,4 @@
-import { THINKING_LEVELS } from "./config.ts";
+import { THINKING_LEVELS } from "./settings-schema.ts";
 
 /** pi-tui's AutocompleteItem: `value` replaces the whole argument text typed so far. */
 export interface Completion {

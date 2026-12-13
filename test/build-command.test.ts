@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import { join } from "node:path";
 import { buildPreview, changeLine, parseBuildArgs } from "../src/build-command.ts";
 import { buildCompletions } from "../src/completions.ts";
-import { BUILDER_DEFAULTS, type BuilderConfig } from "../src/config.ts";
+import { BUILDER_DEFAULTS, type BuilderConfig } from "../src/settings-schema.ts";
 import { createDreamExtension } from "../src/extension.ts";
 import { type Idea, parseIdeaFile, serializeIdeaFile } from "../src/idea-file.ts";
 import { choose, type Dialog, fakeCtx, fakePi, GIT_ENV, gitRepo, type Responder, type Round, tempRoot, writeFakeBuilder } from "./helpers.ts";

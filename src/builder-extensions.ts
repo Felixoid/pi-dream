@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { isPackageSource } from "./config.ts";
+import { isPackageSource } from "./settings-schema.ts";
 import { workerCommand } from "./worker-models.ts";
 
 const INSTALL_TIMEOUT_MS = 10 * 60_000;

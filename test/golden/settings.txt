@@ -1,0 +1,93 @@
+=== good: warnings ===
+
+=== good: settings ===
+{
+  "budgetBytes": 4096,
+  "builder": {
+    "bash": true,
+    "checks": {
+      "~/r": "make"
+    },
+    "contextFiles": [],
+    "extensions": [],
+    "finish": "leave",
+    "gh": false,
+    "git": "full",
+    "keepBuilds": 20,
+    "timeoutMinutes": 30
+  },
+  "digestBatchBytes": 400000,
+  "digestConcurrency": 3,
+  "host": "laptop",
+  "keepRuns": 10,
+  "maxCandidatesPerDream": 20,
+  "maxDreamBytes": 1572864,
+  "maxSessionsPerDream": 5,
+  "minIdleMinutes": 120,
+  "model": "anthropic/claude-x",
+  "privateMemoryRoot": "~/own",
+  "privatePaths": [
+    "~/work"
+  ],
+  "publicPaths": [
+    "~/work/oss"
+  ],
+  "sessionsDir": "~/sessions",
+  "skipSessionNamePrefixes": [
+    "subagent "
+  ],
+  "thinking": "high",
+  "toolResultCap": 2048,
+  "workerExtensions": [
+    "~/ext/provider.ts"
+  ],
+  "workerTimeoutMinutes": 30
+}
+=== bad: warnings ===
+settings.json: budgetBytes must be a positive integer, using 16384
+settings.json: builder.git must be read or full, using the default
+settings.json: host must be text, using h
+settings.json: maxSessionsPerDream must be a positive integer, using 20
+settings.json: model must look like provider/model, using the session model
+settings.json: privateMemory must be a path, using <dream dir>/private-memory
+settings.json: privatePaths must be a list of folders, using none
+settings.json: publicPaths must be a list of folders, using none
+settings.json: sessionsDir must be a path, using pi's sessions folder
+settings.json: skipSessionNamePrefixes must be a list of strings, using the default
+settings.json: thinking must be one of off, minimal, low, medium, high, xhigh, using pi's default
+settings.json: unknown key builder.extra is ignored
+settings.json: unknown key memoryRoot is ignored
+settings.json: workerExtensions must be a list of paths, using none
+=== bad: settings ===
+{
+  "budgetBytes": 16384,
+  "builder": {
+    "bash": true,
+    "checks": {},
+    "contextFiles": [],
+    "extensions": [],
+    "finish": "leave",
+    "gh": false,
+    "git": "read",
+    "keepBuilds": 20,
+    "timeoutMinutes": 30
+  },
+  "digestBatchBytes": 400000,
+  "digestConcurrency": 3,
+  "host": "h",
+  "keepRuns": 10,
+  "maxCandidatesPerDream": 20,
+  "maxDreamBytes": 1572864,
+  "maxSessionsPerDream": 20,
+  "minIdleMinutes": 120,
+  "privateMemoryRoot": "~/agent/dreams/private-memory",
+  "privatePaths": [],
+  "publicPaths": [],
+  "sessionsDir": "~/agent/sessions",
+  "skipSessionNamePrefixes": [
+    "agent_team "
+  ],
+  "toolResultCap": 2048,
+  "workerExtensions": [],
+  "workerTimeoutMinutes": 30
+}

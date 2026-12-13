@@ -6,6 +6,7 @@ import { getKeybindings } from "@earendil-works/pi-tui";
 import { loadConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
 import type { FuzzyPicker } from "../src/pick.ts";
+import { assertGolden, sections } from "./golden.ts";
 import { choose, type Dialog, fakeCtx, fakePi, KEY, PLAIN_THEME, type Responder, tempRoot, writePlanWorker } from "./helpers.ts";
 
 function setup(existing?: Record<string, unknown>, piSettings: Record<string, unknown> = {}) {
@@ -308,4 +309,11 @@ test("the builder's model list counts workerExtensions and its own extensions, a
 	provider(fromBuilder, "builder-provider.ts");
 	await fromBuilder.open(pickModel(["test/model", "anthropic/claude-x"], "anthropic/claude-x"));
 	assert.deepEqual(fromBuilder.saved(), { builder: { extensions: ["~/builder-provider.ts"], model: "anthropic/claude-x" } });
+});
+
+test("golden: the settings menu and the builder menu, with some values set", async () => {
+	const t = setup({ maxSessionsPerDream: 5, model: "test/model", skipSessionNamePrefixes: ["a", "b"], privatePaths: ["~/work"], builder: { git: "full", checks: { "~/r": "make" }, extensions: ["npm:x"] } });
+	const s = await t.open([choose("builder:"), choose("Back"), choose("Cancel")]);
+	const [main, builder] = s.dialogs.map((d) => options(d).join("\n"));
+	assertGolden("settings-menus", sections({ main: main ?? "", builder: builder ?? "" }));
 });

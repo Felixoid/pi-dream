@@ -1,0 +1,37 @@
+=== main ===
+model: test/model
+thinking: pi's default (default)
+host: mc-fel (default)
+budgetBytes: 16384 (default)
+toolResultCap: 2048 (default)
+maxSessionsPerDream: 5
+maxDreamBytes: 1572864 (default)
+workerTimeoutMinutes: 30 (default)
+maxCandidatesPerDream: 20 (default)
+keepRuns: 10 (default)
+digestBatchBytes: 400000 (default)
+digestConcurrency: 3 (default)
+minIdleMinutes: 120 (default)
+workerExtensions: none (default)
+skipSessionNamePrefixes: "a", "b"
+sessionsDir: pi's sessions folder (default)
+privatePaths: "~/work"
+publicPaths: none (default)
+privateMemory: <dream dir>/private-memory (default)
+builder: 3 changed (opens its own menu)
+Move private content to the private memory…
+Save
+Cancel
+=== builder ===
+model: the session's model (default)
+thinking: pi's default (default)
+extensions: "npm:x"
+contextFiles: none (default)
+bash: true (default)
+git: full
+gh: false (default)
+finish: leave (default)
+checks: {"~/r":"make"}
+timeoutMinutes: 30 (default)
+keepBuilds: 20 (default)
+Back
