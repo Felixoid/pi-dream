@@ -6,7 +6,8 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 3 done (326 tests). Next: the stop for `/dream tidy` on the real memory. A new session starts at the first phase not marked done in the
+Phases 0 to 4 done (326 tests), and the tidy trial (see
+[tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
 ## Why
@@ -87,8 +88,8 @@ Tests mirror the folders.
 | 1 | Small shared helpers | done |
 | 2 | The memory module | done |
 | 3 | Split `format.ts` | done |
-| | Stop: `/dream tidy` on the real memory, review its proposals | |
-| 4 | Split `dream.ts` | |
+| | Stop: `/dream tidy` on the real memory, review its proposals | done |
+| 4 | Split `dream.ts` | done |
 | 7 | Split `ideas.ts` | |
 | 8 | One settings schema | |
 | 9 | Prompts in their own files | |
@@ -149,6 +150,11 @@ until phase 10 splits tests along the new files.
 Into run (folders, manifest, scrub, prune), workers and coverage, filing (validate, targets,
 verbatim check, snapshot). Filing gets one validator per evidence kind, ready for outcome citations
 (layer 2).
+
+As built, flat until phase 10: `src/run-folder.ts` (plans, snapshot, context, prepare, manifest,
+scrub, prune), `src/dream-workers.ts` (named apart from `worker.ts`, which spawns pi),
+`src/coverage.ts`, `src/verbatim.ts` and `src/filing.ts`. In filing, `evidenceError` (transcript
+citations) now sits beside `basisError` (tidy basis); an outcome citation gets a third one there.
 
 ### 5. `jobs.ts` and `dream/command.ts` (waits)
 

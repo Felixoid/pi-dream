@@ -8,23 +8,10 @@ import { type DreamConfig, type Environment, ensureLayout, isThinkingLevel, load
 import { piInstallers } from "./builder-extensions.ts";
 import { type BuildCommandDeps, buildSlugs, openReview, parseBuildArgs, type RunningBuild, runBuildCommand, updateBuilderExtensions } from "./build-command.ts";
 import { discoverExtensions, siblingCheckouts } from "./discover.ts";
-import {
-	type DreamPlan,
-	discardRun,
-	FilingError,
-	fileCandidates,
-	prepareDream,
-	prepareTidy,
-	pruneRuns,
-	runTidy,
-	type TidyScope,
-	type Coverage,
-	type DreamWorker,
-	readCoverage,
-	runDream,
-	scrubRun,
-	writeRunManifest,
-} from "./dream.ts";
+import { type Coverage, readCoverage } from "./coverage.ts";
+import { type DreamWorker, runDream, runTidy } from "./dream-workers.ts";
+import { FilingError, fileCandidates } from "./filing.ts";
+import { discardRun, type DreamPlan, prepareDream, prepareTidy, pruneRuns, scrubRun, type TidyScope, writeRunManifest } from "./run-folder.ts";
 import { readMemory, renderMemory } from "./loader.ts";
 import { isPrivatePath, memoriesOf, rootFor } from "./memory.ts";
 import type { WorkerResult } from "./worker.ts";

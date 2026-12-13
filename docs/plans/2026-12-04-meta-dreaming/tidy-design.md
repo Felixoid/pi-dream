@@ -4,9 +4,14 @@ Written 2026-12-11. Layer 4 of [meta-dreaming-plan.md](meta-dreaming-plan.md).
 
 ## Status
 
-Built on 2026-12-11, all four steps of the build order, and tested against a fake worker. Not run
-on the real memory yet: the first `/dream tidy` should show whether the worker finds the overlap in
-the 7 open pi-lens ideas, and whether its proposals hold up in review.
+Built on 2026-12-11, all four steps of the build order, and tested against a fake worker.
+
+First run on the real memory, 2026-12-12 (`runs/20261212-184454-d33d70`): 34 notes and 22 open ideas
+in, 5 proposals out, none dropped at filing, all 5 approved unedited in review. Three idea-revise
+merges (pi-lens diagnostic confidence, subagent launch preflight, subagent output contract), each
+closing the absorbed idea as merged; one merge of two situational notes about checkpoints; one
+revise of a project note. Of 8 open pi-lens ideas it merged 1 pair; the other 7 ask for different
+changes, so one change would not settle them.
 
 ## Why
 
