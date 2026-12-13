@@ -1,5 +1,40 @@
-import { type NoteFile, readNotes } from "./format.ts";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { inMemory, type Memories, memoryFile, privacyOrder, rootFor } from "./memory.ts";
+import { type Note, parseNote } from "./note.ts";
+
+export interface NoteFile {
+	/** Relative to the memory root, with forward slashes. */
+	path: string;
+	note: Note;
+	text: string;
+}
+
+/** Reads the `.md` notes directly in one folder; invalid notes are skipped with a warning naming the file. */
+export async function readNotes(memoryRoot: string, relDir: string): Promise<{ notes: NoteFile[]; warnings: string[] }> {
+	let names: string[];
+	try {
+		names = (await readdir(join(memoryRoot, relDir))).filter((name) => name.endsWith(".md")).sort();
+	} catch {
+		return { notes: [], warnings: [] };
+	}
+	const notes: NoteFile[] = [];
+	const warnings: string[] = [];
+	for (const name of names) {
+		const path = `${relDir}/${name}`;
+		let text: string;
+		try {
+			text = await readFile(join(memoryRoot, path), "utf8");
+		} catch (error) {
+			warnings.push(`${path}: ${(error as Error).message}`);
+			continue;
+		}
+		const parsed = parseNote(text);
+		if (parsed.ok) notes.push({ path, note: parsed.note, text });
+		else warnings.push(`${path}: skipped, ${parsed.error}`);
+	}
+	return { notes, warnings };
+}
 
 export interface Memory {
 	projectKey?: string;

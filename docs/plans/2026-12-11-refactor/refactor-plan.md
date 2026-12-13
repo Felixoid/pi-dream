@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 2 done (326 tests). A new session starts at the first phase not marked done in the
+Phases 0 to 3 done (326 tests). Next: the stop for `/dream tidy` on the real memory. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
 ## Why
@@ -86,7 +86,7 @@ Tests mirror the folders.
 | 0 | Safety net | done |
 | 1 | Small shared helpers | done |
 | 2 | The memory module | done |
-| 3 | Split `format.ts` | |
+| 3 | Split `format.ts` | done |
 | | Stop: `/dream tidy` on the real memory, review its proposals | |
 | 4 | Split `dream.ts` | |
 | 7 | Split `ideas.ts` | |
@@ -136,6 +136,13 @@ loader, the run snapshot and the outcome summary. `validProjectKey` stays with t
 
 Into frontmatter, note, candidate and idea file. `readNotes` moves to the loader, `normalizeRemote`
 to `project.ts`.
+
+As built: `src/frontmatter.ts` (split, the shared `frontmatter(data)` writer, scalar and list
+readers), `src/note.ts` (with `parseProjects`, `validProjectKey` and the `seen` lines),
+`src/idea-file.ts` (ideas, builds, `ideaTitle`), `src/candidate.ts` (evidence, candidates, rejected
+files); `sha256` went to `files.ts`, `slugify` and `stripDatePrefix` to `text.ts`. `format.ts` is
+gone, and so is the `ideaTitle` re-export in `review.ts`. `test/format.test.ts` keeps its name
+until phase 10 splits tests along the new files.
 
 ### 4. Split `dream.ts`
 

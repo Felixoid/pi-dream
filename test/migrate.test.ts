@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { loadConfig } from "../src/config.ts";
-import { parseCandidate, serializeCandidate } from "../src/format.ts";
+import { parseCandidate, serializeCandidate } from "../src/candidate.ts";
 import { movesIn, planMove, runMove } from "../src/migrate.ts";
 import { fakeCtx, tempRoot } from "./helpers.ts";
 

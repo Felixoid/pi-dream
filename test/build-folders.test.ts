@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { builtFolders, pruneBuilds } from "../src/build-folders.ts";
-import { serializeIdeaFile } from "../src/format.ts";
+import { serializeIdeaFile } from "../src/idea-file.ts";
 import { gitRepo, tempRoot } from "./helpers.ts";
 
 const GIT_ENV = { ...process.env, GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "user.email", GIT_CONFIG_VALUE_0: "t@example.com", GIT_CONFIG_KEY_1: "commit.gpgsign", GIT_CONFIG_VALUE_1: "false" };

@@ -9,13 +9,13 @@ import { reviewBuild, type ReviewOptions } from "./build-review.ts";
 import { type BuildResult, type BuildRun, reviseBuild, startBuild } from "./build.ts";
 import { freeBranch, useCheckout } from "./checkout.ts";
 import { type DreamConfig, isPackageSource, isThinkingLevel } from "./config.ts";
+import { ideaTitle } from "./idea-file.ts";
 import { type IdeaEntry, type IdeaStore, listIdeas, openIdea, relatedIdeas } from "./ideas.ts";
 import { localDate } from "./text.ts";
 import { acquireBuildLock, handOver } from "./lock.ts";
 import { type Memories, memoriesOf } from "./memory.ts";
 import { git } from "./git.ts";
 import { searchableSelect } from "./pick.ts";
-import { ideaTitle } from "./review.ts";
 import { type BuildTarget, resolveTarget, type TargetSources } from "./targets.ts";
 import { type Chosen, choose, modelAvailable, sessionModel } from "./worker-models.ts";
 

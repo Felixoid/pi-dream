@@ -1,6 +1,8 @@
 import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type Candidate, type Idea, type Note } from "./format.ts";
+import type { Candidate } from "./candidate.ts";
+import type { Idea } from "./idea-file.ts";
+import type { Note } from "./note.ts";
 import { pathKind } from "./memory.ts";
 
 export type OutcomeSource = "review" | "filing" | "ideas" | "build" | "run";

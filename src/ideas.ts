@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { writeAtomic } from "./files.ts";
-import { type IdeaBuild, type IdeaFile, ideaTitle, parseIdeaFile, serializeIdeaFile } from "./format.ts";
+import { type IdeaBuild, type IdeaFile, ideaTitle, parseIdeaFile, serializeIdeaFile } from "./idea-file.ts";
 import { inMemory, isPrivatePath, type Memories, memoryFile, privacyOrder, rootOf } from "./memory.ts";
 import { applyCopy, restoreCopy } from "./copy.ts";
 import { appendOutcome } from "./outcomes.ts";

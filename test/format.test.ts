@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_SEEN, mergeSeen, normalizeRemote, parseCandidate, parseNote, readNotes, serializeCandidate, serializeNote, serializeRejected } from "../src/format.ts";
+import { parseCandidate, serializeCandidate, serializeRejected } from "../src/candidate.ts";
+import { readNotes } from "../src/loader.ts";
+import { MAX_SEEN, mergeSeen, parseNote, serializeNote } from "../src/note.ts";
+import { normalizeRemote } from "../src/project.ts";
 import { tempRoot } from "./helpers.ts";
 
 const NOTE = `---

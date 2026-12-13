@@ -4,12 +4,11 @@ import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { removeBuild } from "./build-folders.ts";
 import { writeChangeDiff } from "./copy.ts";
-import type { IdeaBuild, IdeaFile } from "./format.ts";
+import { type IdeaBuild, type IdeaFile, ideaTitle } from "./idea-file.ts";
 import { buildReport, CHANGED_ELSEWHERE, cleanupCommands, closeIdea, discardBuild, type IdeaEntry, type IdeaStore, landCopy, rewriteIdea } from "./ideas.ts";
 import { rootOf } from "./memory.ts";
 import { LandConflict, type LandResult, landWorktree, landWorktreeWithMarkers, worktreeDiff } from "./land.ts";
 import { appendOutcome } from "./outcomes.ts";
-import { ideaTitle } from "./review.ts";
 
 const SHOW_DIFF = "Show the diff";
 const LAND = "Land it in my checkout (uncommitted, you commit)";

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { DreamConfig } from "./config.ts";
-import type { Note, NoteKind } from "./format.ts";
+import type { Note, NoteKind } from "./note.ts";
 
 /** The shared memory, which syncs, and the private one, which exists once private paths are set. */
 export interface Memories {

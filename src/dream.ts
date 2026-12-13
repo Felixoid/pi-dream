@@ -3,26 +3,15 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DreamConfig, rulesFile } from "./config.ts";
-import { type NoteText, readNoteFile, writeAtomic, writeUnique } from "./files.ts";
-import {
-	type Candidate,
-	type Evidence,
-	type MergeSource,
-	parseCandidate,
-	parseIdeaFile,
-	seenLine,
-	serializeCandidate,
-	sha256,
-	slugify,
-	stripDatePrefix,
-	mergeSeen,
-	serializeNote,
-} from "./format.ts";
+import { type NoteText, readNoteFile, sha256, writeAtomic, writeUnique } from "./files.ts";
+import { type Candidate, type Evidence, type MergeSource, parseCandidate, seenLine, serializeCandidate } from "./candidate.ts";
+import { parseIdeaFile } from "./idea-file.ts";
+import { mergeSeen, serializeNote } from "./note.ts";
 import { inMemory, isPrivatePath, type Memories, memoriesOf, memoryFile, notePath, notePathBeside, privacyOrder, rootFor, validIdeaPath, validNotePath } from "./memory.ts";
 import { appendOutcome, candidateKind, type OutcomeEvent, readOutcomes, renderOutcomes } from "./outcomes.ts";
 import { type ContextFile, digestPrompt, digestTask, tidyPrompt, tidyTask, type TranscriptRef, workerPrompt, workerTask } from "./prompt.ts";
 import type { SessionFile } from "./sessions.ts";
-import { localDate } from "./text.ts";
+import { localDate, slugify, stripDatePrefix } from "./text.ts";
 import { createRunFolder, findSecret, prepareTranscript, type Transcript } from "./transcripts.ts";
 import { spawnPi, type Worker, type WorkerOptions, type WorkerResult } from "./worker.ts";
 

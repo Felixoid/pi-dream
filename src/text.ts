@@ -19,3 +19,19 @@ export function localDate(date: Date): string {
 	const pad = (n: number) => String(n).padStart(2, "0");
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
+
+export function slugify(text: string): string {
+	return (
+		text
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, "-")
+			.replace(/^-+|-+$/g, "")
+			.slice(0, 60)
+			.replace(/-+$/, "") || "note"
+	);
+}
+
+/** Candidate and rejected files are named `<date>-<slug>.md`; this returns the slug. */
+export function stripDatePrefix(name: string): string {
+	return name.replace(/\.md$/, "").replace(/^\d{4}-\d{2}-\d{2}-/, "");
+}

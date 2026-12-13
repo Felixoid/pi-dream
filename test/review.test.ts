@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createDreamExtension } from "../src/extension.ts";
-import { type Candidate, type Note, parseNote, serializeCandidate, serializeNote, sha256 } from "../src/format.ts";
+import { type Candidate, serializeCandidate } from "../src/candidate.ts";
+import { sha256 } from "../src/files.ts";
+import { type Note, parseNote, serializeNote } from "../src/note.ts";
 import { choose, confirmYes, type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
 const EV = { date: "2026-12-01", session: "s-1", entry: "e-1", paraphrase: "the user steered toward a simpler fix" };

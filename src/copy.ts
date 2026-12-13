@@ -3,7 +3,6 @@ import { copyFile, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/p
 import { basename, dirname, join } from "node:path";
 import { diffNoIndex } from "./git.ts";
 
-
 /** Not the user's change, and never written back to the live files. */
 const SKIPPED = new Set([".git", "node_modules"]);
 

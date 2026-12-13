@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { IdeaBuild } from "../src/format.ts";
+import type { IdeaBuild } from "../src/idea-file.ts";
 import { changedPaths, landWorktree, landWorktreeWithMarkers, worktreeDiff } from "../src/land.ts";
 import { GIT_ENV, gitRepo, tempRoot } from "./helpers.ts";
 

@@ -7,7 +7,7 @@ import { buildPreview, changeLine, parseBuildArgs } from "../src/build-command.t
 import { buildCompletions } from "../src/completions.ts";
 import { BUILDER_DEFAULTS, type BuilderConfig } from "../src/config.ts";
 import { createDreamExtension } from "../src/extension.ts";
-import { type Idea, parseIdeaFile, serializeIdeaFile } from "../src/format.ts";
+import { type Idea, parseIdeaFile, serializeIdeaFile } from "../src/idea-file.ts";
 import { choose, type Dialog, fakeCtx, fakePi, GIT_ENV, gitRepo, type Responder, type Round, tempRoot, writeFakeBuilder } from "./helpers.ts";
 
 const BODY = "## Problem\nClaims go unchecked.\n## Change\nVerify sources.\n## Check\nFewer wrong claims.\n";

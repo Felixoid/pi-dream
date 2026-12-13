@@ -1,6 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type Note, parseNote } from "./format.ts";
+import { type Note, parseNote } from "./note.ts";
+
+export function sha256(text: string): string {
+	return createHash("sha256").update(text).digest("hex");
+}
 
 /** Writes through a temp file in the same folder and a rename, so a reader never sees half a file. */
 export async function writeAtomic(file: string, text: string, mode?: number): Promise<void> {

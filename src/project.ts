@@ -1,6 +1,17 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { normalizeRemote } from "./format.ts";
 import { git } from "./git.ts";
+
+export function normalizeRemote(remote: string): string {
+	return remote
+		.trim()
+		.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+		.replace(/^[^@/]+@/, "")
+		.replace(/^([^/:]+):(\d+\/)?/, (_all, host: string) => `${host}/`)
+		.replace(/\/+$/, "")
+		.replace(/\.git$/, "")
+		.replace(/\/+$/, "")
+		.toLowerCase();
+}
 
 /** A remote that is a local path or file URL differs between hosts, so it cannot name a project. */
 function hostIndependent(url: string): boolean {

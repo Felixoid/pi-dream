@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { IdeaBuild } from "./format.ts";
+import type { IdeaBuild } from "./idea-file.ts";
 import { listIdeas } from "./ideas.ts";
 import type { Memories } from "./memory.ts";
 import { isInside, realPath } from "./paths.ts";

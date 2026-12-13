@@ -8,12 +8,11 @@ import { type DreamConfig, rulesFile } from "./config.ts";
 import { applyCopy, prepareCopy, writeChangeDiff } from "./copy.ts";
 import { count, localDate } from "./text.ts";
 import { prepareCheckout, useCheckout, type Worktree } from "./checkout.ts";
-import type { BuildCheck, IdeaBuild } from "./format.ts";
+import { type BuildCheck, type IdeaBuild, ideaTitle } from "./idea-file.ts";
 import { type IdeaEntry, landedWords, markBuildFailed, markBuilt, markRevised } from "./ideas.ts";
 import { memoriesOf } from "./memory.ts";
 import { git, gitMessage, runGit } from "./git.ts";
 import { builderPrompt, builderRetryTask, builderReviseTask, builderTask, type InlinedFile } from "./prompt.ts";
-import { ideaTitle } from "./review.ts";
 import type { BuildTarget } from "./targets.ts";
 import { type PiEvent, spawnPi, type Worker } from "./worker.ts";
 

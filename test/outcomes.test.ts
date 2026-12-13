@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Idea, Note } from "../src/format.ts";
+import type { Idea } from "../src/idea-file.ts";
+import type { Note } from "../src/note.ts";
 import { ideaEdits, noteEdits, type OutcomeEvent, readOutcomes, renderOutcomes, skippedGroups } from "../src/outcomes.ts";
 import { tempRoot } from "./helpers.ts";
 

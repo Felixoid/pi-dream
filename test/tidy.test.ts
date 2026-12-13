@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { type DreamPlan, fileCandidates } from "../src/dream.ts";
 import { createDreamExtension } from "../src/extension.ts";
-import { type Idea, parseCandidate, parseIdeaFile, serializeCandidate, serializeIdeaFile, sha256 } from "../src/format.ts";
+import { parseCandidate, serializeCandidate } from "../src/candidate.ts";
+import { sha256 } from "../src/files.ts";
+import { type Idea, parseIdeaFile, serializeIdeaFile } from "../src/idea-file.ts";
 import { type Dialog, fakeCtx, fakePi, type Responder, tempRoot } from "./helpers.ts";
 
 const IDEA: Idea = { target: "extension", name: "pi-lens", change: "revise", upstream: true, body: "## Problem\nReads widen.\n## Change\nStop it.\n## Check\nFewer reads.\n" };

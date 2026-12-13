@@ -4,10 +4,10 @@ import { basename, dirname, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DreamConfig } from "./config.ts";
 import { writeAtomic } from "./files.ts";
-import { parseCandidate, serializeCandidate, stripDatePrefix } from "./format.ts";
+import { parseCandidate, serializeCandidate } from "./candidate.ts";
 import { inMemory } from "./memory.ts";
 import { sessionPrivacy } from "./privacy.ts";
-import { count, plural } from "./text.ts";
+import { count, plural, stripDatePrefix } from "./text.ts";
 
 const SESSION_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 

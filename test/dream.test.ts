@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { dirname, join } from "node:path";
 import { batchEntries, readCoverage } from "../src/dream.ts";
 import { createDreamExtension } from "../src/extension.ts";
-import { parseCandidate, sha256 } from "../src/format.ts";
+import { parseCandidate } from "../src/candidate.ts";
+import { sha256 } from "../src/files.ts";
 import { assertGolden, sections } from "./golden.ts";
 import { confirmYes, fakeCtx, fakePi, gitRepo, tempRoot, type WorkerPlan, writePlanWorker, writeSession } from "./helpers.ts";
 

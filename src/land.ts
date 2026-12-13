@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { IdeaBuild } from "./format.ts";
+import type { IdeaBuild } from "./idea-file.ts";
 import { diffNoIndex, runGit, runGitBuffer } from "./git.ts";
 
 function gitText(cwd: string, ...args: string[]): Promise<string> {

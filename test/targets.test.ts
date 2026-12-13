@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Idea } from "../src/format.ts";
+import type { Idea } from "../src/idea-file.ts";
 import { resolveTarget, type TargetSources } from "../src/targets.ts";
 import type { ToolingCommand, ToolingSource, ToolingTool } from "../src/tooling.ts";
 import { gitRepo, tempRoot } from "./helpers.ts";
