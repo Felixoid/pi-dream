@@ -232,3 +232,81 @@ test("an idea split off by tidy starts with the seen lines of the ideas in its b
 	assert.ok(split.ok);
 	assert.deepEqual(split.file.seen, ["mc-fel 2026-12-03 s-3"]);
 });
+
+/** The idea-revise candidate that merges the two pi-lens ideas, as filing leaves it. */
+function mergeCandidate(t: ReturnType<typeof reviewSetup>, name: string): void {
+	t.write(
+		`candidates/mc-fel/${name}`,
+		serializeCandidate({
+			action: "idea-revise",
+			file: "ideas/pi-lens-read-widening.md",
+			fileSha256: sha256(READ_IDEA),
+			absorbs: [{ path: "ideas/pi-lens-hash-context.md", sha256: sha256(HASH_IDEA) }],
+			idea: MERGED,
+			origin: "tidy",
+			basis: ["ideas/pi-lens-read-widening.md", "ideas/pi-lens-hash-context.md"],
+			evidence: [],
+			rationale: "One pi-lens change settles both.",
+		}),
+	);
+}
+
+const editor = (answer: (prefill: string) => string | undefined): Responder => (d) => {
+	assert.equal(d.method, "editor");
+	return answer((d as { prefill: string }).prefill);
+};
+
+test("editing an idea-revise: a cancelled or invalid edit shows the candidate again; a valid one approves the edited idea", async () => {
+	const t = reviewSetup();
+	t.write("ideas/pi-lens-read-widening.md", READ_IDEA);
+	t.write("ideas/pi-lens-hash-context.md", HASH_IDEA);
+	mergeCandidate(t, "2026-12-11-merge-pi-lens.md");
+	const s = await t.review([
+		() => "Edit",
+		editor(() => undefined),
+		() => "Edit",
+		editor(() => "not an idea"),
+		() => "Edit",
+		editor((prefill) => prefill.replace("One fix.", "One careful fix.")),
+	]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /the edited idea is invalid \(frontmatter: missing --- block at the start\); nothing written\./);
+	const revised = parseIdeaFile(t.read("ideas/pi-lens-read-widening.md"));
+	assert.ok(revised.ok && revised.file.idea.body === "## Problem\nReads widen and hashes go stale.\n## Change\nOne careful fix.\n## Check\nBoth gone.\n", t.read("ideas/pi-lens-read-widening.md"));
+	assert.deepEqual(t.outcomes().at(-1), { date: "2026-12-11", source: "review", outcome: "approved", kind: "idea", action: "idea-revise", subject: "merge-pi-lens", edits: ["body reworded"] });
+});
+
+test("an idea-revise can be skipped, which keeps it pending, or rejected, which files it in rejected/ and changes no idea", async () => {
+	const t = reviewSetup();
+	t.write("ideas/pi-lens-read-widening.md", READ_IDEA);
+	t.write("ideas/pi-lens-hash-context.md", HASH_IDEA);
+	mergeCandidate(t, "2026-12-11-merge-pi-lens.md");
+	await t.review([() => "Skip"]);
+	assert.ok(t.read("candidates/mc-fel/2026-12-11-merge-pi-lens.md"));
+	await t.review([() => "Reject", () => "duplicate"]);
+	assert.match(t.read("rejected/2026-12-11-merge-pi-lens.md"), /^---\naction: idea-revise\n[\s\S]*reason: duplicate\n/);
+	assert.equal(t.read("ideas/pi-lens-read-widening.md"), READ_IDEA);
+	assert.equal(t.read("ideas/pi-lens-hash-context.md"), HASH_IDEA);
+	assert.deepEqual(
+		t.outcomes().map((e) => [e.outcome, e.reason]),
+		[
+			["skipped", undefined],
+			["rejected", "duplicate"],
+		],
+	);
+});
+
+test("a revise that would move a note onto one written since the dream is refused; nothing changes", async () => {
+	const t = reviewSetup();
+	t.write("notes/core/check-evidence.md", CORE_A);
+	const taken = t.write("notes/situational/check-evidence.md", "---\nkind: situational\nwhen: before a claim\nstatus: active\n---\nAlready here.\n");
+	const moved = { kind: "situational" as const, when: "before stating a claim", status: "active" as const, seen: [], extra: {}, body: "Check the evidence before claiming.\n" };
+	t.write(
+		"candidates/mc-fel/2026-12-11-move-evidence.md",
+		serializeCandidate({ action: "revise", target: "notes/core/check-evidence.md", targetSha256: sha256(CORE_A), note: moved, origin: "tidy", basis: ["notes/core/check-evidence.md"], evidence: [], rationale: "It applies only before claims." }),
+	);
+	const s = await t.review([() => "Approve"]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /notes\/situational\/check-evidence\.md exists already; nothing written\./);
+	assert.equal(t.read("notes/situational/check-evidence.md"), taken);
+	assert.equal(t.read("notes/core/check-evidence.md"), CORE_A);
+	assert.ok(t.read("candidates/mc-fel/2026-12-11-move-evidence.md"));
+});

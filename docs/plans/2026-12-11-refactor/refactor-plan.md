@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 5 and 7 to 10 done (328 tests), and the tidy trial (see
+Phases 0 to 10 done (332 tests); 11, the documents, is left, and the tidy trial (see
 [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
@@ -96,7 +96,7 @@ Tests mirror the folders.
 | 10 | Folders | done |
 | 11 | Documents | |
 | 5 | `jobs.ts` and `dream/command.ts` (waits) | done |
-| 6 | Split `review.ts` (waits) | |
+| 6 | Split `review.ts` (waits) | done |
 
 ### 0. Safety net
 
@@ -176,6 +176,15 @@ filing stops partway now says how many proposals it filed before that, as a drea
 
 File changes go to `review/apply.ts`, testable without UI. One Skip, Reject, Edit, Approve loop, with
 handlers for a note, an idea and an idea file.
+
+As built: first four tests for the branches the suite never ran (an idea-revise edited, cancelled,
+invalid, skipped and rejected; Approve to shared onto an existing shared note; a revise that moves
+onto a note written since the dream). Then `review/pending.ts` (listing and assessing candidates)
+and `review/screens.ts` (screen text and options), moved verbatim; `review/apply.ts`, every write,
+returning what happened instead of notifying; and `review/command.ts`, where one loop draws a
+`Screen` and handles Stop, Skip and Reject, and the note, idea and idea file screens handle the
+rest. The messages and their order are unchanged. Still uncovered: three races, where a file
+changes between the hash check and the write.
 
 ### 7. Split `ideas.ts`
 

@@ -222,3 +222,14 @@ test("both memories are walked shared first; a private result falls back to the 
 	assert.equal(rootOf(both, "ideas/x.md"), "/mem");
 	assert.equal(rootOf(sharedOnly, "private/ideas/x.md"), "/mem");
 });
+
+test("Approve to shared refuses a lesson whose note exists in the shared memory already; the candidate stays", async () => {
+	const t = memoriesSetup();
+	t.write(t.own, "candidates/mc-fel/2026-12-11-lesson.md", serializeCandidate({ action: "new", target: "private/notes/core/lesson.md", note: LESSON, evidence: EV, rationale: "Seen at work." }));
+	t.write(t.shared, "notes/core/lesson.md", "---\nkind: core\nstatus: active\n---\nThe shared lesson.\n");
+	const s = await t.command("dream-review", [() => "Approve to shared"]);
+	assert.match(s.notifications.map((n) => n.message).join("\n"), /notes\/core\/lesson\.md exists in the shared memory already; nothing written\./);
+	assert.equal(readFileSync(join(t.shared, "notes", "core", "lesson.md"), "utf8"), "---\nkind: core\nstatus: active\n---\nThe shared lesson.\n");
+	assert.ok(existsSync(join(t.own, "candidates", "mc-fel", "2026-12-11-lesson.md")));
+	assert.deepEqual(t.events(t.own), []);
+});
