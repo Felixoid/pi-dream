@@ -15,6 +15,7 @@ import { type IdeaEntry, type IdeaStore, listIdeas, relatedIdeas } from "../idea
 import { openIdea } from "../ideas/command.ts";
 import { localDate } from "../core/text.ts";
 import { acquireBuildLock, handOver } from "../core/lock.ts";
+import type { Job, JobSlot } from "../jobs.ts";
 import { type Memories, memoriesOf } from "../core/memory.ts";
 import { git } from "../core/git.ts";
 import { searchableSelect } from "../ui/pick.ts";
@@ -203,13 +204,11 @@ export interface BuildCommandDeps {
 	/** pi's view of the user's tooling, gathered by the caller, which has the pi API. */
 	sources: () => Promise<TargetSources>;
 	tell: (message: string, level?: "info" | "warning" | "error") => void;
-	/** The build running in this session, if any. */
-	running: () => RunningBuild | undefined;
-	/** Keeps a build started here until it settles, for cancel and the list. */
-	track: (build: RunningBuild) => void;
+	/** The build running in this session, kept until it settles, for cancel and the list. */
+	slot: JobSlot<RunningBuild>;
 }
 
-export interface RunningBuild {
+export interface RunningBuild extends Job {
 	slug: string;
 	run: BuildRun;
 	progress: ProgressView;
@@ -298,7 +297,7 @@ async function showBuilds(ctx: ExtensionContext, args: BuildArgs, deps: BuildCom
 			return entry ? [{ entry, reason: r.reason }] : [];
 		});
 		const upstream = notBuilt.filter((r) => r.entry.file.idea.upstream).length;
-		const running = deps.running();
+		const running = deps.slot.current;
 		const items: ListItem[] = [
 			...(running ? [{ label: `▶ building ${running.progress.line()}`, open: backToList(() => runningMenu(ctx, running)) }] : []),
 			...built.map((e) => ({ label: `● built: ${ideaTitle(e.file.idea)} (${e.rel}), check ${e.file.build?.check}`, open: backToList(() => openReview(ctx, e, deps)) })),
@@ -336,7 +335,7 @@ async function runningMenu(ctx: ExtensionContext, running: RunningBuild): Promis
 
 /** The build lock, or undefined after saying who holds it. */
 async function takeLock(deps: BuildCommandDeps): Promise<(() => Promise<void>) | undefined> {
-	if (deps.running()) {
+	if (deps.slot.current) {
 		deps.tell("pi-dream: a build is already running; /dream-build cancel stops it.", "warning");
 		return undefined;
 	}
@@ -464,7 +463,7 @@ function launch(ctx: ExtensionContext, deps: BuildCommandDeps, l: Launch): void 
 			deps.tell(`pi-dream: the build of ${l.rel} failed: ${(error as Error).message}.`, "error");
 			await l.release().catch(() => undefined);
 		});
-	deps.track({ slug: l.slug, run: l.run, progress: l.progress, finished });
+	deps.slot.track({ slug: l.slug, run: l.run, progress: l.progress, finished, cancel: () => l.run.cancel() });
 }
 
 /** Opens the review of a finished build, unless the session is busy or gone; then the notice says how. */

@@ -1,7 +1,10 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { inMemory, type Memories, memoryFile, privacyOrder, rootFor } from "./memory.ts";
+import { type DreamConfig, memoryRootUsable } from "./config.ts";
+import { inMemory, type Memories, memoriesOf, memoryFile, privacyOrder, rootFor } from "./memory.ts";
 import { type Note, parseNote } from "./note.ts";
+import { projectKey } from "./project.ts";
 
 export interface NoteFile {
 	/** Relative to the memory root, with forward slashes. */
@@ -113,4 +116,18 @@ export function renderMemory(memory: Memory, memories: Memories, budgetBytes: nu
 		parts.push(`## Situational notes\n\nOpen one with read when its situation applies:\n${situational.map((f) => indexLine(memories, f)).join("\n")}`);
 	}
 	return { text: parts.join("\n\n"), warnings };
+}
+
+/** The memory section for a session started in `cwd`, or none, with what got in the way of loading it. */
+export async function sessionMemory(config: DreamConfig, cwd: string): Promise<{ text?: string; warnings: string[] }> {
+	if (!memoryRootUsable(config)) return { warnings: [`memory root ${config.memoryRoot} is unavailable (its parent folder does not exist); no memory loaded`] };
+	if (!existsSync(config.memoryRoot)) return { warnings: [] };
+	try {
+		const memories = memoriesOf(config);
+		const memory = await readMemory(memories, await projectKey(cwd, config.home));
+		const rendered = renderMemory(memory, memories, config.budgetBytes);
+		return { ...(rendered.text ? { text: rendered.text } : {}), warnings: [...memory.warnings, ...rendered.warnings] };
+	} catch (error) {
+		return { warnings: [`could not read memory: ${(error as Error).message}`] };
+	}
 }

@@ -6,7 +6,7 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 4 and 7 to 10 done (328 tests), and the tidy trial (see
+Phases 0 to 5 and 7 to 10 done (328 tests), and the tidy trial (see
 [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
 [phases](#phases) table.
 
@@ -95,7 +95,7 @@ Tests mirror the folders.
 | 9 | Prompts in their own files | done |
 | 10 | Folders | done |
 | 11 | Documents | |
-| 5 | `jobs.ts` and `dream/command.ts` (waits) | |
+| 5 | `jobs.ts` and `dream/command.ts` (waits) | done |
 | 6 | Split `review.ts` (waits) | |
 
 ### 0. Safety net
@@ -160,6 +160,17 @@ citations) now sits beside `basisError` (tidy basis); an outcome citation gets a
 
 Dream and tidy become one start flow with their own steps (prepare, preview, run, file). Build and
 revise use the same job. The idle trigger needs this: it starts a job without a dialog.
+
+As built: `src/jobs.ts` holds `JobSlot` (one job of a kind per session, gone from the slot when it
+settles), `settled` and `stopAll`; the dream slot and the build slot replace the `running` and
+`building` variables, and `/dream-build` gets its slot in `BuildCommandDeps`. `src/dream/command.ts`
+holds the argument parser, the previews and one start flow: `startWorker` takes the lock and picks
+the model, and a `RunKind` (`dreamRun`, `tidyRun`) gives its own prepare, worker and filing to the
+shared model check, prune, dialog, status line, cleanup and failure report; `reportStopped` says why
+a cancelled, timed out or failed worker filed nothing. The memory a session loads moved to
+`sessionMemory` in `core/loader.ts`. `extension.ts` is 258 lines, not under 200: what is left is the
+registration of four commands, the tool and the session hooks. One wording change: a tidy whose
+filing stops partway now says how many proposals it filed before that, as a dream did.
 
 ### 6. Split `review.ts` (waits)
 

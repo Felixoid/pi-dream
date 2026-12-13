@@ -1,32 +1,22 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { Type } from "typebox";
-import { buildCompletions, type ModelChoice, dreamCompletions } from "./ui/completions.ts";
-import { type DreamConfig, type Environment, ensureLayout, loadConfig, memoryRootUsable, migrateSettingsFile, resolveDirs } from "./core/config.ts";
-import { isThinkingLevel } from "./core/settings-schema.ts";
 import { piInstallers } from "./build/extensions.ts";
 import { type BuildCommandDeps, buildSlugs, openReview, parseBuildArgs, type RunningBuild, runBuildCommand, updateBuilderExtensions } from "./build/command.ts";
+import { type DreamConfig, type Environment, ensureLayout, loadConfig, migrateSettingsFile, resolveDirs } from "./core/config.ts";
 import { discoverExtensions, siblingCheckouts } from "./core/discover.ts";
-import { type Coverage, readCoverage } from "./dream/coverage.ts";
-import { type DreamWorker, runDream, runTidy } from "./dream/workers.ts";
-import { FilingError, fileCandidates } from "./dream/filing.ts";
-import { discardRun, type DreamPlan, prepareDream, prepareTidy, pruneRuns, scrubRun, type TidyScope, writeRunManifest } from "./dream/run-folder.ts";
-import { readMemory, renderMemory } from "./core/loader.ts";
-import { isPrivatePath, memoriesOf, rootFor } from "./core/memory.ts";
-import type { WorkerResult } from "./core/worker.ts";
-import { acquireDreamLock, handOver } from "./core/lock.ts";
-import { projectKey } from "./core/project.ts";
-import { runReview } from "./review/command.ts";
-import { finishIdea } from "./ideas/store.ts";
-import { runIdeas } from "./ideas/command.ts";
-import { recordSkippedFriction } from "./core/outcomes.ts";
-import { runSettings } from "./ui/settings.ts";
+import { sessionMemory } from "./core/loader.ts";
+import { memoriesOf } from "./core/memory.ts";
+import { isThinkingLevel } from "./core/settings-schema.ts";
+import { localDate } from "./core/text.ts";
 import { localPackageRoots, toolingInventory } from "./core/tooling.ts";
-import { count, localDate } from "./core/text.ts";
-import { type Chosen, choose, listWorkerModels, modelAvailable, sessionModel, UNAVAILABLE_HINT } from "./core/worker-models.ts";
-import { eligibleSessions, loadState, markDreamed } from "./dream/sessions.ts";
+import { listWorkerModels } from "./core/worker-models.ts";
+import { parseDreamArgs, startWorker } from "./dream/command.ts";
+import { runIdeas } from "./ideas/command.ts";
+import { finishIdea } from "./ideas/store.ts";
+import { type Job, JobSlot, settled, stopAll } from "./jobs.ts";
+import { runReview } from "./review/command.ts";
+import { buildCompletions, dreamCompletions, type ModelChoice } from "./ui/completions.ts";
+import { runSettings } from "./ui/settings.ts";
 
 const SECTION = "dream_memory";
 
@@ -53,85 +43,11 @@ function tell(ctx: ExtensionContext, message: string, level: "info" | "warning" 
 	}
 }
 
-function kilobytes(bytes: number): string {
-	return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-interface DreamArgs {
-	subcommand?: "cancel" | "config" | "tidy";
-	model?: string;
-	thinking?: string;
-	keepDigests?: boolean;
-	/** The user's tooling as the worker sees it; filled by the command handler, which has the pi API. */
-	tooling?: string;
-	/** The first word the parser could not read; a typo must not start a dream with defaults. */
-	unknown?: string;
-}
-
-function parseDreamArgs(args: string): DreamArgs {
-	const words = args.trim().split(/\s+/).filter(Boolean);
-	if (words[0] === "cancel" || words[0] === "config" || words[0] === "settings") {
-		if (words.length > 1) return { unknown: words[1] };
-		return { subcommand: words[0] === "cancel" ? "cancel" : "config" };
-	}
-	const parsed: DreamArgs = {};
-	// A tidy reads no transcripts, so it has no digests to keep.
-	const tidy = words[0] === "tidy";
-	if (tidy) parsed.subcommand = "tidy";
-	for (let i = tidy ? 1 : 0; i < words.length; i++) {
-		const word = words[i];
-		const value = words[i + 1];
-		if (word === "--keep-digests" && !tidy) {
-			parsed.keepDigests = true;
-		} else if (word === "--model" && value) {
-			parsed.model = value;
-			i++;
-		} else if (word === "--thinking" && value) {
-			parsed.thinking = value;
-			i++;
-		} else {
-			return { unknown: word };
-		}
-	}
-	return parsed;
-}
-
-/** Sessions changed within `minIdleMinutes` are probably still in use. */
-function activeLine(active: number, config: DreamConfig): string {
-	return `${count(active, "active session")} (changed in the last ${config.minIdleMinutes} minutes) wait until idle`;
-}
-
-function preview(plan: DreamPlan, config: DreamConfig, model: Chosen, thinking: Chosen, keepDigests: boolean, active: number): string {
-	const sessionCount = `${count(plan.entries.length, "new session")} (${kilobytes(plan.bytes)} of transcripts)`;
-	const waiting = (plan.waiting > 0 ? `; ${plan.waiting} more wait for the next dream` : "") + (active > 0 ? `; ${activeLine(active, config)}` : "");
-	const sessions = plan.entries.map(({ transcript: t }) => `- ${t.date} ${t.project ?? t.cwd ?? t.sessionId} (${kilobytes(Buffer.byteLength(t.text))})`);
-	return [
-		`${sessionCount}${waiting}`,
-		...sessions,
-		`Digests: ${count(plan.batches.length, "worker")}, up to ${config.digestConcurrency} at a time, then one synthesis worker${keepDigests ? "; digests are kept in the run folder" : ""}`,
-		`Model: ${model.value ?? "pi's default model"} (${model.source})`,
-		`Thinking: ${thinking.value ?? "pi's default"} (${thinking.source})`,
-		`Run folder: ${plan.dir}`,
-		`Memory: ${config.memoryRoot} (host ${config.host})`,
-	].join("\n");
-}
-
-function tidyPreview(plan: DreamPlan, scope: TidyScope, config: DreamConfig, model: Chosen, thinking: Chosen): string {
-	return [
-		`One worker reads ${count(scope.notes, "active note")} and ${count(scope.ideas, "open idea")}, with rejected/ and the outcomes, and proposes merges, splits, moves, retirements and closed ideas.`,
-		"No sessions are read or marked dreamed; the proposals go to /dream-review.",
-		`Model: ${model.value ?? "pi's default model"} (${model.source})`,
-		`Thinking: ${thinking.value ?? "pi's default"} (${thinking.source})`,
-		`Run folder: ${plan.dir}`,
-		`Memory: ${config.memoryRoot} (host ${config.host})`,
-	].join("\n");
-}
-
 export function createDreamExtension(options: DreamExtensionOptions = {}): DreamExtension {
 	/** Rendered once per session, so a note synced mid-session waits for the next one. */
 	let memoryText: string | undefined;
-	let running: { worker: DreamWorker; finished: Promise<void> } | undefined;
-	let building: RunningBuild | undefined;
+	const dreams = new JobSlot<Job>();
+	const builds = new JobSlot<RunningBuild>();
 	/** Captured at session start, since argument completion gets no context. */
 	let models: ModelChoice[] = [];
 	/** The worker's model list per extension set; listing spawns pi, so it is done once per session. */
@@ -154,32 +70,16 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			const { config, warnings } = loadConfig(options);
 			if (moved) warnings.unshift(moved);
 			models = availableModels(ctx);
-			memoryText = undefined;
-			if (!memoryRootUsable(config)) {
-				warnings.push(`memory root ${config.memoryRoot} is unavailable (its parent folder does not exist); no memory loaded`);
-			} else if (existsSync(config.memoryRoot)) {
-				try {
-					const memories = memoriesOf(config);
-					const memory = await readMemory(memories, await projectKey(ctx.cwd, config.home));
-					const rendered = renderMemory(memory, memories, config.budgetBytes);
-					memoryText = rendered.text;
-					warnings.push(...memory.warnings, ...rendered.warnings);
-				} catch (error) {
-					warnings.push(`could not read memory: ${(error as Error).message}`);
-				}
-			}
-			warn(ctx, warnings);
+			const memory = await sessionMemory(config, ctx.cwd);
+			memoryText = memory.text;
+			warn(ctx, [...warnings, ...memory.warnings]);
 		});
 
 		pi.on("before_agent_start", (event) => {
 			if (memoryText) event.systemPromptOptions.sections[SECTION] = memoryText;
 		});
 
-		pi.on("session_shutdown", async () => {
-			running?.worker.cancel();
-			building?.run.cancel();
-			await Promise.all([running?.finished, building?.finished]);
-		});
+		pi.on("session_shutdown", async () => stopAll([dreams, builds]));
 
 		/** Extensions on this host, including hook-only ones that register no command or tool. */
 		const findExtensions = (cwd: string) =>
@@ -214,17 +114,19 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 					return runSettings(ctx, options, { models: availableModels(ctx), workerModelsFor, extensions, packages: packageSettings(pi), installedPath });
 				}
 				if (parsed.subcommand === "cancel") {
-					if (!running) return tell(ctx, "pi-dream: no dream is running.");
-					running.worker.cancel();
+					if (!dreams.current) return tell(ctx, "pi-dream: no dream is running.");
+					dreams.current.cancel();
 					return tell(ctx, "pi-dream: cancelling the dream.");
 				}
 				if (parsed.thinking && !isThinkingLevel(parsed.thinking)) {
 					return tell(ctx, `pi-dream: --thinking ${parsed.thinking} is not a thinking level.`, "error");
 				}
-				if (running) return tell(ctx, "pi-dream: a dream is already running; /dream cancel stops it.", "warning");
+				if (dreams.current) return tell(ctx, "pi-dream: a dream is already running; /dream cancel stops it.", "warning");
 				const tooling = await gatherTooling(ctx.cwd);
 				parsed.tooling = toolingInventory(tooling.commands, tooling.tools, loadConfig(options).config.home, { extensions: tooling.extensions, cwd: ctx.cwd, checkouts: tooling.checkouts });
-				await startWorker(ctx, parsed, parsed.subcommand === "tidy" ? tidy : dream);
+				const cfg = await commandConfig(ctx);
+				if (!cfg) return;
+				await startWorker(ctx, parsed, { config: cfg, env, now, tell: (message, level) => tell(ctx, message, level), slot: dreams });
 			},
 		});
 
@@ -243,15 +145,15 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 				const parsed = parseBuildArgs(args);
 				if (parsed.error) return tell(ctx, `pi-dream: ${parsed.error}.`, "error");
 				if (parsed.subcommand === "cancel") {
-					if (!building) return tell(ctx, "pi-dream: no build is running.");
-					building.run.cancel();
+					if (!builds.current) return tell(ctx, "pi-dream: no build is running.");
+					builds.current.cancel();
 					return tell(ctx, "pi-dream: cancelling the build.");
 				}
 				const cfg = await commandConfig(ctx);
 				if (!cfg) return;
 				const deps = buildDeps(ctx, cfg);
 				if (parsed.subcommand === "update") {
-					if (building) return tell(ctx, "pi-dream: a build is running; update after it finishes.", "warning");
+					if (builds.current) return tell(ctx, "pi-dream: a build is running; update after it finishes.", "warning");
 					return updateBuilderExtensions(ctx, deps);
 				}
 				await runBuildCommand(ctx, parsed, deps);
@@ -265,13 +167,7 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 			now: now(),
 			sources: async () => ({ agentDir: cfg.agentDir, home: cfg.home, ...(await gatherTooling(ctx.cwd)) }),
 			tell: (message, level) => tell(ctx, message, level),
-			running: () => building,
-			track: (started) => {
-				building = started;
-				void started.finished.finally(() => {
-					if (building === started) building = undefined;
-				});
-			},
+			slot: builds,
 		});
 
 		pi.registerCommand("dream-ideas", {
@@ -322,208 +218,10 @@ export function createDreamExtension(options: DreamExtensionOptions = {}): Dream
 		await runReview({ ctx, memories: memoriesOf(cfg), today: localDate(now()), host: cfg.host });
 	}
 
-	/** /dream and /dream tidy: one at a time per host, with the same model choice; `run` starts the worker. */
-	async function startWorker(ctx: ExtensionContext, args: DreamArgs, run: typeof dream): Promise<void> {
-		const cfg = await commandConfig(ctx);
-		if (!cfg) return;
-		const lock = await acquireDreamLock(cfg.dreamDir);
-		if (typeof lock === "number") return tell(ctx, `pi-dream: another pi process (pid ${lock}) is dreaming on this host.`, "warning");
-		const model = choose(args.model, { value: cfg.model, source: "config" }, sessionModel(ctx.model));
-		const thinking = choose(args.thinking, { value: cfg.thinking, source: "config" }, { source: "default" });
-		await handOver(lock, (release) => run(ctx, cfg, model, thinking, args, release));
-	}
-
-	/** Files a finished tidy's proposals, or says why there is nothing to file. */
-	async function fileTidy(ctx: ExtensionContext, cfg: DreamConfig, plan: DreamPlan, result: WorkerResult): Promise<void> {
-		if (result.cancelled) {
-			await writeRunManifest(plan, { status: result.timedOut ? "timeout" : "cancelled" });
-			const why = result.timedOut ? `the worker ran longer than ${cfg.workerTimeoutMinutes} minutes and was stopped` : "tidy cancelled";
-			return tell(ctx, `pi-dream: ${why}; nothing filed. Log: ${result.log}`, "warning");
-		}
-		if (result.code !== 0 || result.error) {
-			await writeRunManifest(plan, { status: "failed", code: result.code, signal: result.signal, error: result.error });
-			return tell(ctx, `pi-dream: the tidy worker ${result.error ?? `exited with code ${result.code ?? result.signal}`}; nothing filed. Log: ${result.log}`, "error");
-		}
-		const filing = await fileCandidates(plan, cfg, now());
-		await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped });
-		const lines = [`pi-dream: the tidy filed ${count(filing.filed.length, "proposal")} in candidates/${cfg.host}/${privateCount(filing.filed)}; review with /dream-review.`];
-		if (filing.dropped.length > 0) lines.push(`Dropped ${filing.dropped.length}:`, ...filing.dropped.map((d) => `- ${d.file}: ${d.reason}`));
-		lines.push(`Run folder: ${plan.dir}`);
-		tell(ctx, lines.join("\n"), filing.dropped.length > 0 ? "warning" : "info");
-	}
-
-	/** Returns true once the tidy worker runs in the background; the lock is released when it finishes. */
-	async function tidy(ctx: ExtensionContext, cfg: DreamConfig, model: Chosen, thinking: Chosen, args: DreamArgs, release: () => Promise<void>): Promise<boolean> {
-		if (!(await modelAvailable(model.value, env, cfg.workerExtensions))) {
-			tell(ctx, `pi-dream: model ${model.value} (${model.source}) is ${UNAVAILABLE_HINT}.`, "error");
-			return false;
-		}
-		await pruneRuns(cfg.dreamDir, cfg.keepRuns - 1);
-		let prepared: Awaited<ReturnType<typeof prepareTidy>>;
-		try {
-			prepared = await prepareTidy(cfg, now(), args.tooling ? { tooling: args.tooling } : {});
-		} catch (error) {
-			tell(ctx, `pi-dream: could not prepare the tidy: ${(error as Error).message}`, "error");
-			return false;
-		}
-		const { plan, scope } = prepared;
-		if (scope.notes + scope.ideas === 0) {
-			await discardRun(plan);
-			tell(ctx, "pi-dream: the memory has no active notes or open ideas to tidy.");
-			return false;
-		}
-		if (!ctx.hasUI || !(await ctx.ui.confirm("Tidy the memory?", tidyPreview(plan, scope, cfg, model, thinking)))) {
-			await discardRun(plan);
-			tell(ctx, "pi-dream: tidy not started.");
-			return false;
-		}
-		const worker = runTidy(plan, { extensions: cfg.workerExtensions, env, timeoutMs: cfg.workerTimeoutMinutes * 60_000, ...(model.value ? { model: model.value } : {}), ...(thinking.value ? { thinking: thinking.value } : {}) });
-		ctx.ui.setStatus("pi-dream", "tidying");
-		const finished = worker.done
-			.then((result) => fileTidy(ctx, cfg, plan, result))
-			.catch(async (error: unknown) => {
-				const filed = error instanceof FilingError ? error.partial.filed : [];
-				await writeRunManifest(plan, { status: "failed", error: (error as Error).message, filed }).catch(() => undefined);
-				tell(ctx, `pi-dream: the tidy failed: ${(error as Error).message}. Run folder: ${plan.dir}`, "error");
-			})
-			.finally(async () => {
-				running = undefined;
-				await scrubRun(plan).catch(() => undefined);
-				await release().catch(() => undefined);
-				try {
-					ctx.ui.setStatus("pi-dream", undefined);
-				} catch {
-					// Session already gone.
-				}
-			});
-		running = { worker, finished };
-		return true;
-	}
-
-	/** Returns true once the worker runs in the background; the lock is then released when it finishes. */
-	async function dream(
-		ctx: ExtensionContext,
-		cfg: DreamConfig,
-		model: Chosen,
-		thinking: Chosen,
-		args: DreamArgs,
-		release: () => Promise<void>,
-	): Promise<boolean> {
-		const keepDigests = args.keepDigests === true;
-		if (!(await modelAvailable(model.value, env, cfg.workerExtensions))) {
-			tell(ctx, `pi-dream: model ${model.value} (${model.source}) is ${UNAVAILABLE_HINT}.`, "error");
-			return false;
-		}
-		await pruneRuns(cfg.dreamDir, cfg.keepRuns - 1);
-		const stateFile = join(cfg.dreamDir, "state.json");
-		const { state, warning } = await loadState(stateFile);
-		if (warning) tell(ctx, `pi-dream: ${warning}`, "warning");
-		let plan: DreamPlan;
-		let active = 0;
-		try {
-			const eligible = await eligibleSessions(cfg.sessionsDir, state, ctx.sessionManager.getSessionFile(), cfg.skipSessionNamePrefixes);
-			const cutoff = now().getTime() - cfg.minIdleMinutes * 60_000;
-			const idle = eligible.filter((s) => s.mtimeMs <= cutoff);
-			active = eligible.length - idle.length;
-			if (idle.length === 0) {
-				tell(ctx, active > 0 ? `pi-dream: no idle sessions to dream over; ${activeLine(active, cfg)}.` : "pi-dream: no new sessions to dream over.");
-				return false;
-			}
-			plan = await prepareDream(cfg, idle, now(), args.tooling ? { tooling: args.tooling } : {});
-		} catch (error) {
-			tell(ctx, `pi-dream: could not prepare the dream: ${(error as Error).message}`, "error");
-			return false;
-		}
-		const ok = ctx.hasUI && (await ctx.ui.confirm("Start a dream?", preview(plan, cfg, model, thinking, keepDigests, active)));
-		if (!ok) {
-			await discardRun(plan);
-			tell(ctx, "pi-dream: dream not started.");
-			return false;
-		}
-		const timeoutMs = cfg.workerTimeoutMinutes * 60_000;
-		const worker = runDream(plan, {
-			extensions: cfg.workerExtensions,
-			env,
-			timeoutMs,
-			concurrency: cfg.digestConcurrency,
-			...(model.value ? { model: model.value } : {}),
-			...(thinking.value ? { thinking: thinking.value } : {}),
-		});
-		ctx.ui.setStatus("pi-dream", "dreaming");
-		const finished = worker.done
-			.then(async (result) => {
-				const coverage = await readCoverage(plan);
-				await writeRunManifest(plan, { digested: result.digested, failedBatches: result.failedBatches, ...(coverage ? { coverage } : {}) });
-				if (result.cancelled) {
-					await writeRunManifest(plan, { status: result.timedOut ? "timeout" : "cancelled" });
-					const why = result.timedOut ? `the worker ran longer than ${cfg.workerTimeoutMinutes} minutes and was stopped` : "dream cancelled";
-					return tell(ctx, `pi-dream: ${why}; nothing filed. Log: ${result.log}`, "warning");
-				}
-				if (result.code !== 0 || result.error) {
-					await writeRunManifest(plan, { status: "failed", code: result.code, signal: result.signal, error: result.error });
-					const why = result.error ?? `exited with code ${result.code ?? result.signal}`;
-					return tell(ctx, `pi-dream: the dream worker ${why}; nothing filed. Log: ${result.log}`, "error");
-				}
-				const filing = await fileCandidates(plan, cfg, now());
-				const reply = await readFile(join(plan.dir, "worker.log"), "utf8").catch(() => "");
-				// Friction groups name tools; after a private session they may name internal ones.
-				const frictionRoot = rootFor(memoriesOf(cfg), plan.entries.some((e) => e.transcript.private));
-				await recordSkippedFriction(frictionRoot, cfg.host, localDate(now()), reply);
-				const digested = new Set(result.digested);
-				const sessions = plan.entries.filter((e) => digested.has(e.transcript.sessionId)).map((e) => e.session);
-				const { state: latest } = await loadState(stateFile);
-				await markDreamed(stateFile, latest, sessions, plan.id, now());
-				await writeRunManifest(plan, { status: "finished", filed: filing.filed, dropped: filing.dropped, seenAgain: filing.seenAgain });
-				const lines = [
-					`pi-dream: filed ${count(filing.filed.length, "candidate")} in candidates/${cfg.host}/${privateCount(filing.filed)}; review with /dream-review.`,
-				];
-				if (filing.seenAgain.length > 0) lines.push(`Seen again, updated without review: ${filing.seenAgain.join(", ")}.`);
-				lines.push(readingLine(plan.entries.length, sessions.length, coverage));
-				if (filing.dropped.length > 0) {
-					lines.push(`Dropped ${filing.dropped.length}:`, ...filing.dropped.map((d) => `- ${d.file}: ${d.reason}`));
-				}
-				lines.push(`Run folder: ${plan.dir}`);
-				tell(ctx, lines.join("\n"), filing.dropped.length > 0 ? "warning" : "info");
-			})
-			.catch(async (error: unknown) => {
-				const filed = error instanceof FilingError ? error.partial.filed : [];
-				await writeRunManifest(plan, { status: "failed", error: (error as Error).message, filed }).catch(() => undefined);
-				const partly = filed.length > 0 ? ` ${filed.length} candidate(s) were filed before it stopped: ${filed.join(", ")}.` : "";
-				tell(ctx, `pi-dream: the dream failed: ${(error as Error).message}.${partly} Run folder: ${plan.dir}`, "error");
-			})
-			.finally(async () => {
-				running = undefined;
-				await scrubRun(plan, { keepDigests }).catch(() => undefined);
-				await release().catch(() => undefined);
-				try {
-					ctx.ui.setStatus("pi-dream", undefined);
-				} catch {
-					// Session already gone.
-				}
-			});
-		running = { worker, finished };
-		return true;
-	}
-
 	return {
 		extension,
-		settled: async () => {
-			await Promise.all([running?.finished, building?.finished]);
-		},
+		settled: () => settled([dreams, builds]),
 	};
-}
-
-/** The part of filed candidates that went to the private memory, said only when there is one. */
-function privateCount(filed: readonly string[]): string {
-	const n = filed.filter(isPrivatePath).length;
-	return n > 0 ? `, ${n} of them in the private memory, which never syncs` : "";
-}
-
-/** How much of the transcripts the workers saw; sessions without a digest stay new for the next dream. */
-function readingLine(total: number, digested: number, coverage: Coverage | undefined): string {
-	const read = coverage ? `Read ${coverage.full} of ${total} transcripts in full (${Math.round(coverage.lines * 100)}% of lines). ` : "";
-	const left = total - digested;
-	return `${read}Digested ${digested} of ${total} sessions${left > 0 ? `; the other ${left} stay new for the next dream` : ""}.`;
 }
 
 function extensionSettings(pi: ExtensionAPI): string[] {
