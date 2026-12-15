@@ -286,3 +286,10 @@ commands or tools; choose one to toggle it, or add any path by hand. The worker 
 limit what the worker can do, but the extension itself runs with your permissions, so list only
 the ones you need. Before a dream starts, `/dream` checks that the worker can load the chosen model
 and stops with a hint if it cannot; `/dream config` and the `--model` suggestions mark such models.
+
+## Working on pi-dream
+
+`npm run check` runs the typecheck and the tests. [docs/architecture.md](docs/architecture.md) maps
+the code. The text a model or another component reads (prompts, file formats, previews, menus) is
+pinned in `test/golden/`; after an intended change, `UPDATE_GOLDEN=1 npm test` rewrites those
+files, and their diff shows what the change did to the text.

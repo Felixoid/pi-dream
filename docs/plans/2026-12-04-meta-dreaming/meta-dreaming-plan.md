@@ -1,8 +1,11 @@
 # Meta-dreaming: a dream that learns from its own outcomes
 
 Status: in progress. Ownership and layer 1 are done and verified in real runs, idea closes record
-`by` (user or agent), and the builder is not started. Written 2026-12-04, updated 2026-12-10.
-Start a new session at "Next steps" below.
+`by` (user or agent), builder stage A is built and made its first real build, and tidy (layer 4)
+ran on the real memory. Written 2026-12-04, updated 2026-12-13. Start a new session at "Next steps"
+below. File paths here are as they were when each part was written;
+[docs/architecture.md](../../architecture.md) maps the code as it is after the
+[refactor](../2026-12-11-refactor/refactor-plan.md).
 
 ## Why
 
@@ -93,7 +96,8 @@ a dream's own proposal for the builder below. What is missing:
 Built as [tidy-design.md](tidy-design.md) describes; the sketch below is what it started from.
 Where they differ, the design doc holds: a split is a revise plus a new note (or an idea-revise
 plus a new idea), and review events keep `source: "review"` with the actions `idea-revise` and
-`idea-close`. Not tried on the real memory yet.
+`idea-close`. First run on the real memory on 2026-12-12; see the Status in
+[tidy-design.md](tidy-design.md).
 
 A dream revisits a note only when a lesson from its new sessions matches it (`src/prompt.ts`:
 "If a lesson matches an existing note, propose support, revise, merge or retire"), and never
@@ -219,8 +223,9 @@ In order; each is small unless marked.
    coverage grows build by build. Build `rule1-no-stash-red-green-copies` first, then
    `work-report-verify-source-claims`.
 
-4. Tidy: built (layer 4 above). Run `/dream tidy` on the real memory and review what it proposes;
-   the 7 open pi-lens ideas are the obvious first test.
+4. Tidy: done on the real memory on 2026-12-12: 5 proposals, all approved unedited; of 8 open
+   pi-lens ideas it merged 1 pair, and the rest ask for different changes. See the Status in
+   [tidy-design.md](tidy-design.md).
 
 Watch, no action yet:
 

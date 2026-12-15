@@ -6,9 +6,9 @@ phase that prepares their place.
 
 ## Status
 
-Phases 0 to 10 done (332 tests); 11, the documents, is left, and the tidy trial (see
-[tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md)) found nothing to change in the plan. A new session starts at the first phase not marked done in the
-[phases](#phases) table.
+Done: every phase, with 332 tests. [docs/architecture.md](../../architecture.md) maps the
+result. The tidy trial halfway (see [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md))
+found nothing to change in the plan.
 
 ## Why
 
@@ -94,7 +94,7 @@ Tests mirror the folders.
 | 8 | One settings schema | done |
 | 9 | Prompts in their own files | done |
 | 10 | Folders | done |
-| 11 | Documents | |
+| 11 | Documents | done |
 | 5 | `jobs.ts` and `dream/command.ts` (waits) | done |
 | 6 | Split `review.ts` (waits) | done |
 
@@ -255,6 +255,13 @@ keeps covering note, candidate and idea file formats together rather than being 
 Fix the Status lines of both meta-dreaming designs, archive or delete
 `docs/plans/2026-12-02-dream-memory/`, and add a module map (`docs/architecture.md` or a README
 section).
+
+As built: `docs/architecture.md` maps the folders, what each command runs, the rules of the layout
+(imports point down, guards import only `core/paths.ts`, tests mirror `src/`, golden files) and
+where the planned work goes. The finished 2026-12-02 plan moved to `docs/archive/`. The Status
+lines of `meta-dreaming-plan.md` and `builder-design.md` are current and point to the map; their
+file paths stay as they were written. The README ends with a short section for working on the
+code.
 
 ## Targets
 

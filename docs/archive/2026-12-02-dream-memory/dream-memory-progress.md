@@ -1,6 +1,6 @@
 # Progress: dream-memory
 
-Design: docs/plans/2026-12-02-dream-memory/dream-memory-design.md
+Design: docs/archive/2026-12-02-dream-memory/dream-memory-design.md
 
 Branch: dream-memory
 

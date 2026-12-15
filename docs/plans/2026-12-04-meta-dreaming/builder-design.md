@@ -7,7 +7,9 @@ the loop".
 
 All nine steps of the [build order](#build-order) are done, and so is the review loop the first
 real build showed was missing (see "Finishing a build" below). Next are more real builds on this
-machine. A new session starts here.
+machine. A new session starts here. The paths in the table are as each commit left them;
+[docs/architecture.md](../../architecture.md) maps the code after the
+[refactor](../2026-12-11-refactor/refactor-plan.md).
 
 ### Done
 
@@ -22,8 +24,8 @@ machine. A new session starts here.
 | 6. Settings | `a4584b4` Let the builder use the dream worker's extensions | `src/settings.ts` |
 | 7. Worker | `f2f439d` Move the worker process into its own module | `src/worker.ts` (`spawnPi`) |
 | 8. Build run | `25f990e`, `fd24b76`, `dded969`, `b452602` | `src/build.ts` (`startBuild`), `src/build-check.ts`, `src/lock.ts`, `src/prompt.ts` (`builderPrompt`), `src/builder-extensions.ts` (`buildInstallers`), `src/ideas.ts` (`markBuilt`, `markBuildFailed`) |
-| 9. `/dream-build` | (not committed yet) | `src/build-command.ts`, `src/build-folders.ts`, `src/completions.ts` (`buildCompletions`), `src/builder-extensions.ts` (`cacheUpdates`, `updateCache`), `src/extension.ts` |
-| Review loop | (not committed yet) | `src/build-review.ts`, `src/land.ts`, `src/build-progress.ts`, `src/worker.ts` (JSON mode), `src/build.ts` (`reviseBuild`) |
+| 9. `/dream-build` | `8d51249` Add /dream-build with progress and a review that finishes the work, `a6fef4b` List every open idea in /dream-build with what to do | `src/build-command.ts`, `src/build-folders.ts`, `src/completions.ts` (`buildCompletions`), `src/builder-extensions.ts` (`cacheUpdates`, `updateCache`), `src/extension.ts` |
+| Review loop | `60a1d60` Read a worker's progress from pi's JSON mode, `fdb6859` Land a worktree build in the user's checkout with a three-way merge, `8d51249` | `src/build-review.ts`, `src/land.ts`, `src/build-progress.ts`, `src/worker.ts` (JSON mode), `src/build.ts` (`reviseBuild`) |
 
 ### Finishing a build
 
