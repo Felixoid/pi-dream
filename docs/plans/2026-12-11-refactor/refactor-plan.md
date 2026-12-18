@@ -10,6 +10,28 @@ Done: every phase, with 332 tests. [docs/architecture.md](../../architecture.md)
 result. The tidy trial halfway (see [tidy-design.md](../2026-12-04-meta-dreaming/tidy-design.md))
 found nothing to change in the plan.
 
+## Conclusion
+
+Finished 2026-12-15, in one session with a commit per phase.
+
+- `src/` went from 38 flat files to `core/`, `dream/`, `review/`, `ideas/`, `build/` and `ui/`,
+  with `extension.ts` and `jobs.ts` on top; [docs/architecture.md](../../architecture.md) maps
+  them. The six modules with several jobs each are split; the largest files now are
+  `build/command.ts` (510 lines) and `build/run.ts` (479), which only moved.
+- Tests went from 310 to 332, with golden files for every prompt, file format, preview, menu and
+  the settings warnings. All phases kept them byte for byte, except where a phase meant to change
+  them (below).
+- Behavior changes, each on purpose: a `host`, `sessionsDir` or `privateMemory` of the wrong type
+  warns instead of being ignored; a tidy whose filing stops partway says how many it filed; a copy
+  build's `git diff` gets the timeout and buffer of the other git calls.
+- Checked on real data, not only with fake workers: a second `/dream tidy` and its review on
+  2026-12-15 (4 proposals, approved through the note, idea and idea-revise screens of the new
+  review loop, every file written parses), a cancelled tidy (status line cleared, lock released),
+  and the `/dream-build` list.
+- Short of the targets: `extension.ts` is 258 lines, not under 200 (what is left is registration);
+  `core/format.test.ts` still covers three formats together; no shared candidate format block in
+  the prompts, since sharing it would have changed what the workers read.
+
 ## Why
 
 On 2026-12-11 `src/` held 8,100 lines in 38 flat files, and `test/` about 5,600; the whole repository

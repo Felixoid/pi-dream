@@ -2,7 +2,8 @@
 
 Status: in progress. Ownership and layer 1 are done and verified in real runs, idea closes record
 `by` (user or agent), builder stage A is built and made its first real build, and tidy (layer 4)
-ran on the real memory. Written 2026-12-04, updated 2026-12-13. Start a new session at "Next steps"
+ran on the real memory twice. The private memory is in use since 2026-12-18. Written 2026-12-04,
+updated 2026-12-18. Start a new session at "Next steps"
 below. File paths here are as they were when each part was written;
 [docs/architecture.md](../../architecture.md) maps the code as it is after the
 [refactor](../2026-12-11-refactor/refactor-plan.md).
@@ -218,14 +219,19 @@ In order; each is small unless marked.
    first and logs the candidate's kind and action.
 2. Builder stage A: done. `/dream-build` builds an idea in a worktree or a copy; see "Status" in
    [builder-design.md](builder-design.md).
-3. First builds on this machine: `git-root-protection` in `builder.extensions`; a
-   `builder.checks` entry for dotfiles (`node --test tag-pi/pi/agent/extensions/tests/`), whose
-   coverage grows build by build. Build `rule1-no-stash-red-green-copies` first, then
-   `work-report-verify-source-claims`.
+3. First builds on this machine: both built on 2026-12-11 and closed as done
+   (`rule1-no-stash-red-green-copies`, then `work-report-verify-source-claims`), each with check
+   `none`. Still open: `git-root-protection` in `builder.extensions`, and a `builder.checks` entry
+   for dotfiles (`node --test tag-pi/pi/agent/extensions/tests/`), so the next build runs a check.
 
 4. Tidy: done on the real memory on 2026-12-12: 5 proposals, all approved unedited; of 8 open
    pi-lens ideas it merged 1 pair, and the rest ask for different changes. See the Status in
-   [tidy-design.md](tidy-design.md).
+   [tidy-design.md](tidy-design.md). A second tidy on 2026-12-15 filed 4, all approved.
+5. Private memory: moved on the real memory on 2026-12-18; see the Status in
+   [private-memory-design.md](private-memory-design.md). Next, small: make `moveOutcomes` also move
+   the review event of a proposal that revised or closed a moved idea. That event carries the
+   proposal's slug, not the idea's; recording the idea file in idea-revise and idea-close review
+   events would let the move match it.
 
 Watch, no action yet:
 
@@ -233,7 +239,15 @@ Watch, no action yet:
   fixed".
 - "Belongs to a project" rejections in the next reviews (see layer 2).
 - Done summaries name commits; a hash from an unmerged branch goes stale after a rebase
-  (`d3c499c` in the tooling inventory idea). Harmless so far.
+  (`d3c499c` in the tooling inventory idea). Harmless so far. The same happened to the commit
+  table in builder-design.md when history was rewritten on 2026-12-15; it now names the commits
+  on master.
+- Private content in the shared memory once `privatePaths` is set. If dreams keep filing notes or
+  ideas that name internal work there (from sessions in `~` or in public checkouts, which paths
+  cannot see), add a tidy proposal "move to private": the worker gets `privatePaths` and the
+  private project keys as context and proposes moves by content, filing checks the paths, and
+  review applies them with `moveToPrivate`. The 2026-12-18 move suggests the content test is the
+  useful one: the planner kept the three internal-tool ideas shared, their text did not.
 
 ## Risks
 

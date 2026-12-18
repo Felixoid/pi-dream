@@ -15,17 +15,17 @@ machine. A new session starts here. The paths in the table are as each commit le
 
 | Step | Commit | Where |
 | --- | --- | --- |
-| 1. `built` status | `960d7e4` Add the built idea status for /dream-build | `src/format.ts` (`IdeaBuild`), `src/ideas.ts` |
-| 2. Target resolution | `760d601` Resolve an idea to the file a build changes | `src/targets.ts` (`resolveTarget`) |
-| 3. Worktree | `ef57136` Prepare the worktree a build works in | `src/checkout.ts` (`prepareCheckout`, `useCheckout`) |
-| 4. Copy | `19778b1` Build copies for targets outside git, with Apply and Restore | `src/copy.ts`, `src/ideas.ts` |
-| 5. Guard | `bc4c98a` Add the builder guard | `src/builder-guard.ts` |
-| 6. Settings | `9a1887f` Add the builder settings and resolve its extensions | `src/config.ts` (`config.builder`), `src/settings.ts`, `src/builder-extensions.ts` |
-| 6. Settings | `a4584b4` Let the builder use the dream worker's extensions | `src/settings.ts` |
-| 7. Worker | `f2f439d` Move the worker process into its own module | `src/worker.ts` (`spawnPi`) |
-| 8. Build run | `25f990e`, `fd24b76`, `dded969`, `b452602` | `src/build.ts` (`startBuild`), `src/build-check.ts`, `src/lock.ts`, `src/prompt.ts` (`builderPrompt`), `src/builder-extensions.ts` (`buildInstallers`), `src/ideas.ts` (`markBuilt`, `markBuildFailed`) |
-| 9. `/dream-build` | `8d51249` Add /dream-build with progress and a review that finishes the work, `a6fef4b` List every open idea in /dream-build with what to do | `src/build-command.ts`, `src/build-folders.ts`, `src/completions.ts` (`buildCompletions`), `src/builder-extensions.ts` (`cacheUpdates`, `updateCache`), `src/extension.ts` |
-| Review loop | `60a1d60` Read a worker's progress from pi's JSON mode, `fdb6859` Land a worktree build in the user's checkout with a three-way merge, `8d51249` | `src/build-review.ts`, `src/land.ts`, `src/build-progress.ts`, `src/worker.ts` (JSON mode), `src/build.ts` (`reviseBuild`) |
+| 1. `built` status | `519beb5` Add the built idea status for /dream-build | `src/format.ts` (`IdeaBuild`), `src/ideas.ts` |
+| 2. Target resolution | `76257c9` Resolve an idea to the file a build changes | `src/targets.ts` (`resolveTarget`) |
+| 3. Worktree | `570e2d8` Prepare the worktree a build works in | `src/checkout.ts` (`prepareCheckout`, `useCheckout`) |
+| 4. Copy | `fd9fa4e` Build copies for targets outside git, with Apply and Restore | `src/copy.ts`, `src/ideas.ts` |
+| 5. Guard | `bcc6ab1` Add the builder guard | `src/builder-guard.ts` |
+| 6. Settings | `abff8ca` Add the builder settings and resolve its extensions | `src/config.ts` (`config.builder`), `src/settings.ts`, `src/builder-extensions.ts` |
+| 6. Settings | `7f45514` Let the builder use the dream worker's extensions | `src/settings.ts` |
+| 7. Worker | `6eebcf3` Move the worker process into its own module | `src/worker.ts` (`spawnPi`) |
+| 8. Build run | `0092795`, `edb82aa`, `249c7ee`, `01eb7a5` | `src/build.ts` (`startBuild`), `src/build-check.ts`, `src/lock.ts`, `src/prompt.ts` (`builderPrompt`), `src/builder-extensions.ts` (`buildInstallers`), `src/ideas.ts` (`markBuilt`, `markBuildFailed`) |
+| 9. `/dream-build` | `0d7bb55` Add /dream-build with progress and a review that finishes the work, `aca4ea6` List every open idea in /dream-build with what to do | `src/build-command.ts`, `src/build-folders.ts`, `src/completions.ts` (`buildCompletions`), `src/builder-extensions.ts` (`cacheUpdates`, `updateCache`), `src/extension.ts` |
+| Review loop | `11894df` Read a worker's progress from pi's JSON mode, `deca1bf` Land a worktree build in the user's checkout with a three-way merge, `0d7bb55` | `src/build-review.ts`, `src/land.ts`, `src/build-progress.ts`, `src/worker.ts` (JSON mode), `src/build.ts` (`reviseBuild`) |
 
 ### Finishing a build
 

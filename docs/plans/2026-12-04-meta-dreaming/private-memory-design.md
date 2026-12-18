@@ -4,7 +4,23 @@ Written 2026-12-11. Part of [meta-dreaming-plan.md](meta-dreaming-plan.md).
 
 ## Status
 
-Built on 2026-12-11, all six steps, tested against fake workers; not run on the real memory yet.
+Built on 2026-12-11, all six steps, tested against fake workers.
+
+Moved on the real memory on 2026-12-18, by a one-off script calling `moveToPrivate` and
+`moveOutcomes`, the code `/dream config` uses, with `privatePaths` set to the folder of work
+checkouts and `publicPaths` to two public checkouts in it, and a full copy of the shared memory in
+`<dream dir>/mem.bak` first. Moved: 4 project notes about work repositories, 3 ideas naming internal
+tools, 5 rejected files, and 14 outcome events. Afterwards the shared memory names none of those
+tools, `/dream-ideas` lists the three ideas under `private/ideas/`, and a session in a work
+repository loads the private project notes. Found on the way:
+
+- The planner's defaults missed the three ideas: they cite private sessions, but ideas start as
+  "keep", and only their text says they are about internal tools.
+- `moveOutcomes` matches events by the moved file's slug, so it missed the review event of the
+  tidy proposal that revised one of the moved ideas; that one line was moved by hand.
+- Left for the user: purge the old copies from Nextcloud's versions and trash, and delete
+  `mem.bak` once the result holds.
+
 Two changes from the text below, after a read-only plan of the move on the real memory put 21
 files in "move without asking", most of them general notes and ideas about the user's own tools:
 
