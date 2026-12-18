@@ -107,7 +107,7 @@ test("a revise that adds a project to a project note applies at the same path", 
 	const t = setup();
 	const ci = note("Compare CI runs.", { kind: "project", projects: ["github.com/clickhouse/clickhouse"], when: "CI fails" });
 	const before = t.write("notes/project/ci.md", serializeNote(ci));
-	const projects = ["github.com/clickhouse/clickhouse", "github.com/clickhouse/clickhouse-private"];
+	const projects = ["github.com/clickhouse/clickhouse", "github.com/acme/internal"];
 	t.candidate("mc-fel", "2026-12-02-ci.md", { action: "revise", target: "notes/project/ci.md", targetSha256: sha256(before), rationale: "Seen in the private fork.", note: { ...ci, projects } });
 	await t.review([choose("Approve")]);
 	const revised = parseNote(t.read("notes/project/ci.md"));

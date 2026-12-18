@@ -245,10 +245,10 @@ test("fix D and J: a project key must be plain path segments, and project notes 
 });
 
 test("a project note can name several repositories, and one project stays a plain key", () => {
-	const text = "---\nkind: project\nproject:\n  - https://github.com/ClickHouse/ClickHouse.git\n  - github.com/clickhouse/clickhouse-private\nwhen: w\n---\nx\n";
+	const text = "---\nkind: project\nproject:\n  - https://github.com/ClickHouse/ClickHouse.git\n  - github.com/acme/internal\nwhen: w\n---\nx\n";
 	const result = parseNote(text);
 	assert.ok(result.ok, result.ok ? "" : result.error);
-	assert.deepEqual(result.note.projects, ["github.com/clickhouse/clickhouse", "github.com/clickhouse/clickhouse-private"]);
+	assert.deepEqual(result.note.projects, ["github.com/clickhouse/clickhouse", "github.com/acme/internal"]);
 	const again = parseNote(serializeNote(result.note));
 	assert.ok(again.ok);
 	assert.deepEqual(again.note.projects, result.note.projects);

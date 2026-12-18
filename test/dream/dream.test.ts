@@ -485,12 +485,12 @@ test("workerExtensions are loaded into the worker, before the guard", async () =
 });
 
 test("a model the worker cannot load stops /dream before any run folder is made", async () => {
-	const t = setup({ plan: {}, config: { model: "clickhouse/gpt-x" } });
+	const t = setup({ plan: {}, config: { model: "acme/gpt-x" } });
 	await t.start();
 	await t.run("", []);
 	assert.equal(t.session.dialogs.length, 0);
 	assert.deepEqual(t.runDirs(), []);
-	assert.match(t.messages(), /model clickhouse\/gpt-x \(config\) is not available to the worker; add the extension that provides it to workerExtensions/);
+	assert.match(t.messages(), /model acme\/gpt-x \(config\) is not available to the worker; add the extension that provides it to workerExtensions/);
 });
 
 const digestRuns = (runDir: string) =>

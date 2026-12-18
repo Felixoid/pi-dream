@@ -57,10 +57,10 @@ test("only project notes for the cwd's origin remote load", async () => {
 
 test("a project note naming several repositories loads in each of them", async () => {
 	const t = setup();
-	t.note("notes/project/ci.md", "kind: project\nproject:\n  - github.com/clickhouse/clickhouse\n  - github.com/clickhouse/clickhouse-private\nwhen: ci", "Shared CI lesson.");
+	t.note("notes/project/ci.md", "kind: project\nproject:\n  - github.com/clickhouse/clickhouse\n  - github.com/acme/internal\nwhen: ci", "Shared CI lesson.");
 	for (const [dir, remote, loads] of [
 		["ch", "git@github.com:ClickHouse/ClickHouse.git", true],
-		["chp", "git@github.com:ClickHouse/ClickHouse-private.git", true],
+		["internal", "git@github.com:acme/internal.git", true],
 		["other", "https://github.com/other/repo", false],
 	] as const) {
 		const prompt = await (await t.start(gitRepo(join(t.root, dir), remote))).prompt();
